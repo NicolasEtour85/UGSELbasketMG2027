@@ -298,6 +298,7 @@
 
     let isAdmin = sessionStorage.getItem("ugsel_2027_admin") === "true";
     let currentTab = isAdmin ? "admin-settings" : "public-pools";
+    let selectedTeamId = null;
     let syncTimeout = null;
 
     // Filtres vue publique
@@ -939,9 +940,13 @@
      */
     function resolveKnockoutMatches() {
       const poolStandings = [];
+      const poolCompleted = [];
       for (let p = 0; p < state.config.numPools; p++) {
         poolStandings.push(computePoolStandings(p));
+        const pMatches = state.poolMatches.filter(m => m.poolIndex === p);
+        poolCompleted.push(pMatches.length > 0 && pMatches.every(isMatchPlayed));
       }
+      const allPoolsCompleted = poolCompleted.length > 0 && poolCompleted.every(Boolean);
 
       // Classement inter-poules des 1ers, 2es, 3es, 4es (par pts, diff, pf)
       const compareInterPool = (a, b) => {
@@ -960,22 +965,30 @@
       const resolveSource = (src) => {
         if (!src) return { teamId: null, placeholder: "À déterminer" };
         if (src.type === "POOL_POS") {
+          // Ne bascule l'équipe que lorsque tous les matchs de sa poule ont été joués
+          if (!poolCompleted[src.pool]) {
+            return { teamId: null, placeholder: src.text };
+          }
           const row = poolStandings[src.pool]?.[src.rank - 1];
           return { teamId: row ? row.team.id : null, placeholder: src.text };
         }
         if (src.type === "SEED_1ST") {
+          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
           const row = seeds1st[src.index];
           return { teamId: row ? row.team.id : null, placeholder: src.text };
         }
         if (src.type === "SEED_2ND") {
+          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
           const row = seeds2nd[src.index];
           return { teamId: row ? row.team.id : null, placeholder: src.text };
         }
         if (src.type === "SEED_3RD") {
+          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
           const row = seeds3rd[src.index];
           return { teamId: row ? row.team.id : null, placeholder: src.text };
         }
         if (src.type === "SEED_4TH") {
+          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
           const row = seeds4th[src.index];
           return { teamId: row ? row.team.id : null, placeholder: src.text };
         }
@@ -1293,7 +1306,18 @@
 
     function switchTab(tabId) {
       currentTab = tabId;
+      if (tabId !== "public-team") {
+        selectedTeamId = null;
+      }
       renderApp();
+    }
+
+    function openTeamDetail(teamId) {
+      if (!teamId) return;
+      selectedTeamId = teamId;
+      currentTab = "public-team";
+      renderApp();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
     function escapeHtml(str) {
@@ -1410,7 +1434,7 @@
 
       const tabsToRender = isAdmin ? adminTabs : publicTabs;
       nav.innerHTML = tabsToRender.map(t => {
-        const active = currentTab === t.id;
+        const active = currentTab === t.id || (t.id === "public-pools" && currentTab === "public-team");
         const isAdmTab = t.id.startsWith("admin-");
         let cls = "flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition ";
         if (active) {
@@ -1438,6 +1462,8 @@
 
       if (currentTab === "public-pools") {
         main.innerHTML = renderPublicPoolsView();
+      } else if (currentTab === "public-team") {
+        main.innerHTML = renderPublicTeamDetailView();
       } else if (currentTab === "public-schedule") {
         main.innerHTML = renderPublicScheduleView();
       } else if (currentTab === "public-knockout") {
@@ -1485,13 +1511,19 @@
           const diffColor = row.diff > 0 ? "text-emerald-600" : row.diff < 0 ? "text-red-600" : "text-slate-500";
 
           return `
-            <tr class="border-b border-slate-100 hover:bg-sky-50/50 transition ${isQualifiedTop ? 'bg-emerald-50/20' : ''}">
+            <tr onclick="openTeamDetail('${row.team.id}')" title="Cliquez pour voir le classement et le calendrier complet de ${escapeHtml(row.team.name)}"
+              class="cursor-pointer border-b border-slate-100 hover:bg-sky-50/80 transition group ${isQualifiedTop ? 'bg-emerald-50/20' : ''}">
               <td class="py-3 px-3">${rankBadge}</td>
               <td class="py-3 px-3">
                 <div class="flex items-center gap-2.5">
                   ${getTeamAvatarHtml(row.team.id, "w-8 h-8 text-xs")}
                   <div>
-                    <div class="font-bold text-ugsel-navy text-sm sm:text-base">${escapeHtml(row.team.name)}</div>
+                    <div class="font-bold text-ugsel-navy group-hover:text-ugsel-azure text-sm sm:text-base flex items-center gap-1.5 transition">
+                      <span>${escapeHtml(row.team.name)}</span>
+                      <svg class="w-3.5 h-3.5 text-ugsel-azure opacity-0 group-hover:opacity-100 transition shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                      </svg>
+                    </div>
                     <div class="mt-0.5">${qualifBadge}</div>
                   </div>
                 </div>
@@ -1558,6 +1590,7 @@
                 <strong class="text-ugsel-navy">${ptsLoss} pt</strong> Défaite •
                 <strong class="text-red-600">${ptsForfeit} pt</strong> Forfait.
                 Départage : <strong>Goal-average particulier</strong> puis <strong>Goal-average général</strong>.
+                <span class="block sm:inline text-ugsel-azure font-semibold mt-0.5 sm:mt-0 sm:ml-1">💡 Cliquez sur une équipe pour afficher sa fiche complète (classement + matchs).</span>
               </p>
             </div>
             <div class="flex items-center gap-3 shrink-0">
@@ -1577,35 +1610,280 @@
     }
 
     /*************************************************************************
-     * 10. VUE PUBLIQUE 2 : CALENDRIER & ARBITRAGE
+     * 9B. VUE PUBLIQUE FICHE ÉQUIPE : CLASSEMENT & CALENDRIER SUR UNE PAGE
      *************************************************************************/
-    function renderPublicScheduleView() {
+    function renderPublicTeamDetailView() {
+      const team = state.teams.find(t => t.id === selectedTeamId) || state.teams[0];
+      if (!team) return renderPublicPoolsView();
+
+      const poolLetter = getPoolLetter(team.poolIndex);
+      const standings = computePoolStandings(team.poolIndex);
+      const myStanding = standings.find(s => s.team.id === team.id);
+
       const resolvedKO = resolveKnockoutMatches();
       const allMatches = [
         ...state.poolMatches.map(m => ({ ...m, displayStage: `Poule ${getPoolLetter(m.poolIndex)}` })),
         ...resolvedKO.map(m => ({ ...m, displayStage: m.label }))
       ];
 
+      // Matchs joués ou à jouer par l'équipe
+      const teamMatches = allMatches.filter(m => m.teamAId === team.id || m.teamBId === team.id);
+      // Matchs arbitrés par l'équipe
+      const refMatches = allMatches.filter(m => m.refereeTeamId === team.id);
+
+      const standingsRowsHtml = standings.map(row => {
+        const isMe = row.team.id === team.id;
+        const diffFormatted = row.diff > 0 ? `+${row.diff}` : `${row.diff}`;
+        const diffColor = row.diff > 0 ? "text-emerald-600" : row.diff < 0 ? "text-red-600" : "text-slate-500";
+        return `
+          <tr onclick="openTeamDetail('${row.team.id}')"
+            class="cursor-pointer border-b border-slate-100 last:border-b-0 transition ${isMe ? 'bg-amber-50/90 font-bold' : 'hover:bg-slate-50'}">
+            <td class="py-2.5 px-3 text-center">
+              <span class="w-6 h-6 rounded-md ${isMe ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'} font-black text-xs inline-flex items-center justify-center">
+                ${row.rank}
+              </span>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="flex items-center gap-2">
+                ${getTeamAvatarHtml(row.team.id, "w-7 h-7 text-[10px]")}
+                <span class="text-sm ${isMe ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">${escapeHtml(row.team.name)}</span>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 text-center">
+              <span class="px-2 py-0.5 rounded-md ${isMe ? 'bg-ugsel-navy text-white' : 'bg-slate-100 text-ugsel-navy'} font-black text-xs">${row.pts}</span>
+            </td>
+            <td class="py-2.5 px-2 text-center text-xs font-semibold text-slate-600">${row.played}</td>
+            <td class="py-2.5 px-2 text-center text-xs font-semibold text-emerald-700">${row.wins}</td>
+            <td class="py-2.5 px-2 text-center text-xs font-semibold text-slate-600">${row.losses}</td>
+            <td class="py-2.5 px-3 text-center text-xs font-extrabold ${diffColor}">${diffFormatted}</td>
+          </tr>
+        `;
+      }).join("");
+
+      const renderMatchItem = (m, isRefMode = false) => {
+        const played = isMatchPlayed(m);
+        let winA = false, winB = false;
+        if (played) {
+          if (m.forfeit === "A") winB = true;
+          else if (m.forfeit === "B") winA = true;
+          else if (Number(m.scoreA) > Number(m.scoreB)) winA = true;
+          else if (Number(m.scoreB) > Number(m.scoreA)) winB = true;
+        }
+
+        let resultBadge = "";
+        if (!isRefMode && played) {
+          const iAmA = m.teamAId === team.id;
+          const won = (iAmA && winA) || (!iAmA && winB);
+          resultBadge = won
+            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">Victoire</span>`
+            : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-red-100 text-red-700 border border-red-200">Défaite</span>`;
+        }
+
+        const scoreHtml = played
+          ? `<div class="flex items-center gap-1.5">
+              <span class="px-2.5 py-1 rounded-lg font-black text-sm ${winA ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'}">${m.forfeit === "A" ? "F" : m.scoreA}</span>
+              <span class="text-slate-400 font-bold">-</span>
+              <span class="px-2.5 py-1 rounded-lg font-black text-sm ${winB ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'}">${m.forfeit === "B" ? "F" : m.scoreB}</span>
+            </div>`
+          : `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 font-bold text-xs uppercase">À venir</span>`;
+
+        return `
+          <div class="p-3.5 rounded-2xl border ${isRefMode ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200 bg-slate-50/70'} space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-md font-extrabold ${m.phase === 'POULE' ? 'bg-ugsel-navy text-white' : 'gold-shimmer text-ugsel-navy'}">
+                  ${escapeHtml(m.displayStage)}
+                </span>
+                <span class="font-bold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200">
+                  🕒 ${escapeHtml(formatMatchTime(m.time))}
+                </span>
+                ${getVenueBadge(m.venue)}
+              </div>
+              <div>${resultBadge || getRefereeBadge(m.refereeTeamId)}</div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-11 items-center gap-2">
+              <div class="sm:col-span-4 flex sm:justify-end">
+                <span class="text-sm ${m.teamAId === team.id ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                  ${getTeamBadgeInline(m.teamAId, m.placeholderA || "À déterminer", true, "w-6 h-6 text-[10px]")}
+                </span>
+              </div>
+              <div class="sm:col-span-3 flex justify-center">${scoreHtml}</div>
+              <div class="sm:col-span-4 flex sm:justify-start">
+                <span class="text-sm ${m.teamBId === team.id ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                  ${getTeamBadgeInline(m.teamBId, m.placeholderB || "À déterminer", false, "w-6 h-6 text-[10px]")}
+                </span>
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
+      const teamSwitcherOptions = state.teams.map(t =>
+        `<option value="${t.id}" ${t.id === team.id ? "selected" : ""}>${escapeHtml(t.name)} (Poule ${getPoolLetter(t.poolIndex)})</option>`
+      ).join("");
+
+      return `
+        <div class="space-y-6 animate-fade-in">
+          <!-- Barre de retour & sélecteur rapide d'équipe -->
+          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <button onclick="switchTab('public-pools')"
+              class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-ugsel-navy text-xs sm:text-sm font-extrabold transition self-start">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+              Retour aux Poules & Classements
+            </button>
+
+            <div class="flex items-center gap-2">
+              <label class="text-xs font-bold text-slate-500 whitespace-nowrap">Changer d'équipe :</label>
+              <select onchange="openTeamDetail(this.value)"
+                class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-bold text-ugsel-navy outline-none focus:border-ugsel-azure">
+                ${teamSwitcherOptions}
+              </select>
+            </div>
+          </div>
+
+          <!-- En-tête identité de l'équipe -->
+          <div class="ugsel-gradient rounded-3xl p-6 text-white shadow-lg border-b-4 border-ugsel-gold flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div class="flex items-center gap-4">
+              <div class="p-1 bg-white rounded-full shadow-lg">
+                ${getTeamAvatarHtml(team.id, "w-16 h-16 sm:w-20 sm:h-20 text-2xl")}
+              </div>
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-gold text-ugsel-navy font-black text-xs uppercase">
+                    Poule ${poolLetter}
+                  </span>
+                  ${myStanding ? `
+                    <span class="px-2.5 py-0.5 rounded-lg bg-white/15 text-sky-100 font-bold text-xs">
+                      ${myStanding.rank}${myStanding.rank === 1 ? 'er' : 'e'} de la poule
+                    </span>
+                  ` : ""}
+                </div>
+                <h2 class="text-2xl sm:text-3xl font-black tracking-tight mt-1">${escapeHtml(team.name)}</h2>
+              </div>
+            </div>
+
+            ${myStanding ? `
+              <div class="grid grid-cols-4 gap-2 sm:gap-3 bg-white/10 p-3.5 rounded-2xl border border-white/15 text-center">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-sky-200">Points</div>
+                  <div class="text-xl sm:text-2xl font-black text-ugsel-gold">${myStanding.pts}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-sky-200">Joués</div>
+                  <div class="text-xl sm:text-2xl font-black">${myStanding.played}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-sky-200">V / D</div>
+                  <div class="text-xl sm:text-2xl font-black">${myStanding.wins}-${myStanding.losses}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-sky-200">Diff</div>
+                  <div class="text-xl sm:text-2xl font-black">${myStanding.diff > 0 ? '+' + myStanding.diff : myStanding.diff}</div>
+                </div>
+              </div>
+            ` : ""}
+          </div>
+
+          <!-- Grille principale : Calendrier de l'équipe (Gauche) + Classement de sa poule (Droite) -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <!-- Colonne Matchs de l'équipe -->
+            <div class="lg:col-span-7 space-y-6">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <h3 class="font-black text-ugsel-navy text-base sm:text-lg">Calendrier & Résultats de ${escapeHtml(team.name)}</h3>
+                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-navy text-white text-xs font-bold">${teamMatches.length} match(s)</span>
+                </div>
+                <div class="p-4 space-y-3">
+                  ${teamMatches.length > 0
+                    ? teamMatches.map(m => renderMatchItem(m, false)).join("")
+                    : `<p class="text-sm text-slate-500 italic text-center py-6">Aucun match programmé pour le moment.</p>`}
+                </div>
+              </div>
+
+              <!-- Matchs à arbitrer par cette équipe -->
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="px-5 py-3.5 bg-amber-50 border-b border-amber-200/80 flex items-center justify-between">
+                  <h3 class="font-black text-amber-950 text-base">Matchs à arbitrer par ${escapeHtml(team.name)}</h3>
+                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-orange text-white text-xs font-bold">${refMatches.length} arbitrage(s)</span>
+                </div>
+                <div class="p-4 space-y-3">
+                  ${refMatches.length > 0
+                    ? refMatches.map(m => renderMatchItem(m, true)).join("")
+                    : `<p class="text-sm text-slate-500 italic text-center py-4">Aucun arbitrage attribué pour le moment.</p>`}
+                </div>
+              </div>
+            </div>
+
+            <!-- Colonne Classement de sa poule -->
+            <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div class="ugsel-gradient px-5 py-3.5 flex items-center justify-between">
+                <h3 class="text-white font-black text-base sm:text-lg">Classement Poule ${poolLetter}</h3>
+                <span class="text-[11px] font-bold text-sky-200">En direct</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-500">
+                      <th class="py-2 px-3 text-center w-10">Rg</th>
+                      <th class="py-2 px-3">Équipe</th>
+                      <th class="py-2 px-3 text-center">Pts</th>
+                      <th class="py-2 px-2 text-center">J</th>
+                      <th class="py-2 px-2 text-center">G</th>
+                      <th class="py-2 px-2 text-center">P</th>
+                      <th class="py-2 px-3 text-center">Diff</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${standingsRowsHtml}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /*************************************************************************
+     * 10. VUE PUBLIQUE 2 : CALENDRIER DES MATCHS & ARBITRAGES
+     *************************************************************************/
+    function renderPublicScheduleView() {
+      const { numPools, venues } = state.config;
+      const resolvedKO = resolveKnockoutMatches();
+
+      const allMatches = [
+        ...state.poolMatches.map(m => ({
+          ...m,
+          displayStage: `Poule ${getPoolLetter(m.poolIndex)}`,
+          filterPhase: "POULE"
+        })),
+        ...resolvedKO.map(m => ({
+          ...m,
+          phase: "FINALE",
+          displayStage: m.label,
+          filterPhase: "FINALE"
+        }))
+      ];
+
       const filtered = allMatches.filter(m => {
-        if (filters.phase === "POULE" && m.phase !== "POULE") return false;
-        if (filters.phase === "KO" && m.phase === "POULE") return false;
+        if (filters.phase !== "ALL" && m.filterPhase !== filters.phase) return false;
         if (filters.pool !== "ALL") {
-          if (m.phase !== "POULE" || String(m.poolIndex) !== filters.pool) return false;
+          if (m.filterPhase !== "POULE" || String(m.poolIndex) !== String(filters.pool)) return false;
         }
         if (filters.venue !== "ALL" && m.venue !== filters.venue) return false;
         if (filters.team !== "ALL") {
-          const isPlaying = m.teamAId === filters.team || m.teamBId === filters.team;
-          const isRef = m.refereeTeamId === filters.team;
-          if (!isPlaying && !isRef) return false;
+          const matchTeam = m.teamAId === filters.team || m.teamBId === filters.team || m.refereeTeamId === filters.team;
+          if (!matchTeam) return false;
         }
         return true;
       });
 
-      const poolOptions = Array.from({ length: state.config.numPools }, (_, i) =>
-        `<option value="${i}" ${filters.pool === String(i) ? "selected" : ""}>Poule ${getPoolLetter(i)}</option>`
+      const poolOptions = Array.from({ length: numPools }, (_, p) =>
+        `<option value="${p}" ${String(filters.pool) === String(p) ? "selected" : ""}>Poule ${getPoolLetter(p)}</option>`
       ).join("");
 
-      const venueOptions = state.config.venues.map(v =>
+      const venueOptions = venues.map(v =>
         `<option value="${escapeHtml(v)}" ${filters.venue === v ? "selected" : ""}>${escapeHtml(v)}</option>`
       ).join("");
 
@@ -1614,11 +1892,15 @@
       ).join("");
 
       const cardsHtml = filtered.length === 0
-        ? `<div class="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 font-medium">Aucun match ne correspond aux filtres sélectionnés.</div>`
+        ? `<div class="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 font-semibold">
+            Aucun match ne correspond aux filtres sélectionnés.
+          </div>`
         : filtered.map(m => {
+            const played = isMatchPlayed(m);
             const nameA = getTeamName(m.teamAId, m.placeholderA || "À déterminer");
             const nameB = getTeamName(m.teamBId, m.placeholderB || "À déterminer");
-            const played = isMatchPlayed(m);
+            const isPlaceholderA = !m.teamAId;
+            const isPlaceholderB = !m.teamBId;
 
             let winA = false, winB = false;
             if (played) {
@@ -1628,26 +1910,25 @@
               else if (Number(m.scoreB) > Number(m.scoreA)) winB = true;
             }
 
-            let scoreDisplay = `<span class="px-3 py-1 rounded-xl bg-slate-100 text-slate-500 font-bold text-xs uppercase">À venir</span>`;
-            if (played) {
-              const sA = m.forfeit === "A" ? "FORF." : (m.scoreA !== "" ? m.scoreA : "0");
-              const sB = m.forfeit === "B" ? "FORF." : (m.scoreB !== "" ? m.scoreB : "0");
-              scoreDisplay = `
-                <div class="flex items-center gap-2">
-                  <span class="px-3 py-1 rounded-xl font-black text-base ${winA ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">${sA}</span>
+            const scoreDisplay = played
+              ? `<div class="flex items-center gap-2">
+                  <span class="px-3 py-1 rounded-lg font-black text-base ${winA ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">
+                    ${m.forfeit === "A" ? "FORFAIT" : m.scoreA}
+                  </span>
                   <span class="text-slate-400 font-bold">-</span>
-                  <span class="px-3 py-1 rounded-xl font-black text-base ${winB ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">${sB}</span>
-                </div>
-              `;
-            }
+                  <span class="px-3 py-1 rounded-lg font-black text-base ${winB ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">
+                    ${m.forfeit === "B" ? "FORFAIT" : m.scoreB}
+                  </span>
+                </div>`
+              : `<span class="px-3 py-1 rounded-lg bg-slate-100 text-slate-500 font-bold text-xs uppercase tracking-wider">À venir</span>`;
 
-            const isTeamFilteredRef = filters.team !== "ALL" && m.refereeTeamId === filters.team;
+            const isFilteredRef = filters.team !== "ALL" && m.refereeTeamId === filters.team;
 
             return `
-              <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border ${isTeamFilteredRef ? 'border-ugsel-gold ring-2 ring-ugsel-gold/30' : 'border-slate-200'} hover:shadow-md transition animate-fade-in">
-                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+              <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border ${isFilteredRef ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'} hover:border-ugsel-azure/50 transition animate-fade-in">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div class="flex items-center gap-2 flex-wrap">
-                    <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${m.phase === 'POULE' ? 'bg-ugsel-navy text-white' : 'gold-shimmer text-ugsel-navy'}">
+                    <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${m.filterPhase === 'POULE' ? 'bg-ugsel-navy text-white' : 'gold-shimmer text-ugsel-navy'}">
                       ${escapeHtml(m.displayStage)}
                     </span>
                     <span class="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
@@ -1656,22 +1937,32 @@
                     </span>
                     ${getVenueBadge(m.venue)}
                   </div>
-                  <div>${getRefereeBadge(m.refereeTeamId)}</div>
+                  <div>
+                    ${getRefereeBadge(m.refereeTeamId)}
+                  </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-11 items-center gap-3">
+                <div class="pt-3.5 grid grid-cols-1 sm:grid-cols-11 items-center gap-3">
                   <div class="sm:col-span-4 flex sm:justify-end">
-                    <span class="text-sm sm:text-base ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                      ${getTeamBadgeInline(m.teamAId, m.placeholderA || "À déterminer", true)}
-                    </span>
+                    ${m.teamAId
+                      ? `<button onclick="openTeamDetail('${m.teamAId}')" class="text-sm sm:text-base hover:text-ugsel-azure transition ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                          ${getTeamBadgeInline(m.teamAId, nameA, true, "w-7 h-7 text-[11px]")}
+                        </button>`
+                      : `<span class="text-sm sm:text-base ${isPlaceholderA ? 'italic text-slate-400 font-medium' : ''}">
+                          ${getTeamBadgeInline(null, nameA, true, "w-7 h-7 text-[11px]")}
+                        </span>`}
                   </div>
                   <div class="sm:col-span-3 flex justify-center">
                     ${scoreDisplay}
                   </div>
                   <div class="sm:col-span-4 flex sm:justify-start">
-                    <span class="text-sm sm:text-base ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                      ${getTeamBadgeInline(m.teamBId, m.placeholderB || "À déterminer", false)}
-                    </span>
+                    ${m.teamBId
+                      ? `<button onclick="openTeamDetail('${m.teamBId}')" class="text-sm sm:text-base hover:text-ugsel-azure transition ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                          ${getTeamBadgeInline(m.teamBId, nameB, false, "w-7 h-7 text-[11px]")}
+                        </button>`
+                      : `<span class="text-sm sm:text-base ${isPlaceholderB ? 'italic text-slate-400 font-medium' : ''}">
+                          ${getTeamBadgeInline(null, nameB, false, "w-7 h-7 text-[11px]")}
+                        </span>`}
                   </div>
                 </div>
               </div>
@@ -1681,40 +1972,48 @@
       return `
         <div class="space-y-6">
           <!-- Filters Bar -->
-          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <h2 class="text-xl font-black text-ugsel-navy">Calendrier des Matchs & Désignation des Arbitres</h2>
+          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 class="text-xl font-black text-ugsel-navy">Calendrier Général & Planning d'Arbitrage</h2>
+                <p class="text-xs text-slate-500">Filtrez par salle, poule ou équipe (affiche également les matchs arbitrés par l'équipe).</p>
+              </div>
               <button onclick="filters={pool:'ALL',venue:'ALL',team:'ALL',phase:'ALL'}; renderApp();"
                 class="text-xs font-bold text-ugsel-azure hover:underline self-start sm:self-auto">
                 Réinitialiser les filtres
               </button>
             </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Phase</label>
-                <select onchange="filters.phase=this.value; renderApp();" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-slate-50 focus:border-ugsel-azure outline-none">
+                <select onchange="filters.phase=this.value; if(this.value==='FINALE') filters.pool='ALL'; renderApp();"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
                   <option value="ALL" ${filters.phase === "ALL" ? "selected" : ""}>Toutes les phases</option>
                   <option value="POULE" ${filters.phase === "POULE" ? "selected" : ""}>Phase de Poules</option>
-                  <option value="KO" ${filters.phase === "KO" ? "selected" : ""}>Phases Finales & Classement</option>
+                  <option value="FINALE" ${filters.phase === "FINALE" ? "selected" : ""}>Phases Finales & Classement</option>
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Poule</label>
-                <select onchange="filters.pool=this.value; renderApp();" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-slate-50 focus:border-ugsel-azure outline-none">
+                <select onchange="filters.pool=this.value; if(this.value!=='ALL') filters.phase='POULE'; renderApp();"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
                   <option value="ALL" ${filters.pool === "ALL" ? "selected" : ""}>Toutes les poules</option>
                   ${poolOptions}
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Salle</label>
-                <select onchange="filters.venue=this.value; renderApp();" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-slate-50 focus:border-ugsel-azure outline-none">
+                <select onchange="filters.venue=this.value; renderApp();"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
                   <option value="ALL" ${filters.venue === "ALL" ? "selected" : ""}>Toutes les salles</option>
                   ${venueOptions}
                 </select>
               </div>
               <div>
-                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Équipe (Matchs & Arbitrages)</label>
-                <select onchange="filters.team=this.value; renderApp();" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-slate-50 focus:border-ugsel-azure outline-none">
+                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Équipe (Matchs + Arbitrage)</label>
+                <select onchange="filters.team=this.value; renderApp();"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
                   <option value="ALL" ${filters.team === "ALL" ? "selected" : ""}>Toutes les équipes</option>
                   ${teamOptions}
                 </select>
@@ -1731,326 +2030,196 @@
     }
 
     /*************************************************************************
-     * 11. VUE PUBLIQUE 3 : TABLEAU FINAL VISUEL (STYLE ARBRE) & CLASSEMENT GÉNÉRAL
+     * 11. VUE PUBLIQUE 3 : ARBRE DE TOURNOI VISUEL & CLASSEMENT FINAL (1 à 10)
      *************************************************************************/
-    function renderVisualBracketSlot(teamId, placeholder, score, isForfeit, isWinner, align = "left") {
-      const name = getTeamName(teamId, placeholder);
-      const avatar = getTeamAvatarHtml(teamId, "w-9 h-9 text-xs");
-      const scoreText = isForfeit ? "F" : (score !== "" ? score : "-");
-
-      return `
-        <div class="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border transition ${
-          isWinner
-            ? "bg-gradient-to-r from-ugsel-gold/25 to-orange-500/20 border-ugsel-gold text-white shadow-md"
-            : "bg-white/10 border-white/15 text-blue-100"
-        }">
-          <div class="flex items-center gap-2.5 min-w-0">
-            ${avatar}
-            <span class="text-xs sm:text-sm truncate ${isWinner ? "font-black text-white" : teamId ? "font-bold text-white/95" : "italic text-sky-200/70"}">
-              ${escapeHtml(name)}
-            </span>
-          </div>
-          <span class="px-2 py-0.5 rounded-lg text-xs font-black shrink-0 ${
-            isWinner ? "bg-ugsel-gold text-ugsel-navy" : "bg-black/30 text-sky-100"
-          }">
-            ${scoreText}
-          </span>
-        </div>
-      `;
-    }
-
-    function renderVisualSemiFinalTree(title, subtitle, sf1, sf2, finalMatch, bronzeMatch, isMainTitle = true) {
-      if (!sf1 || !sf2 || !finalMatch) return "";
-
-      const championId = finalMatch.winnerId;
-      const championName = championId ? getTeamName(championId) : (isMainTitle ? "Champion UGSEL 2027" : "5e Place");
-
-      return `
-        <div class="rounded-3xl overflow-hidden shadow-xl border-2 ${isMainTitle ? "border-ugsel-gold" : "border-ugsel-azure/50"} bg-gradient-to-b from-[#061540] via-[#0A2264] to-[#081A4B] text-white p-5 sm:p-8">
-          <!-- En-tête façon affiche officielle -->
-          <div class="text-center mb-6 sm:mb-8">
-            <span class="inline-block px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest ${isMainTitle ? "bg-ugsel-orange text-white" : "bg-ugsel-azure text-white"} mb-2">
-              ${escapeHtml(subtitle)}
-            </span>
-            <h3 class="text-2xl sm:text-3xl font-black tracking-tight uppercase text-white">
-              ${escapeHtml(title)}
-            </h3>
-          </div>
-
-          <!-- Arbre Symétrique : Demi-Finale 1 (Gauche) -> Trophée / Finale (Centre) <- Demi-Finale 2 (Droite) -->
-          <div class="grid grid-cols-1 lg:grid-cols-11 items-center gap-4 lg:gap-2">
-            <!-- DEMI-FINALE 1 (GAUCHE) -->
-            <div class="lg:col-span-4 space-y-2 relative">
-              <div class="flex items-center justify-between text-[11px] font-bold text-sky-200 px-1">
-                <span>${escapeHtml(sf1.label)} • ${escapeHtml(formatMatchTime(sf1.time))}</span>
-                <span>${escapeHtml(sf1.venue)}</span>
-              </div>
-              <div class="p-3 rounded-2xl bg-white/5 border border-white/15 space-y-2 backdrop-blur-xs">
-                ${renderVisualBracketSlot(sf1.teamAId, sf1.placeholderA, sf1.scoreA, sf1.forfeit === "A", sf1.winnerId && sf1.winnerId === sf1.teamAId)}
-                <div class="flex items-center justify-between px-2 text-[10px] text-amber-300 font-semibold">
-                  <span>VS</span>
-                  <span>Arb : ${escapeHtml(getTeamName(sf1.refereeTeamId, "À désigner"))}</span>
-                </div>
-                ${renderVisualBracketSlot(sf1.teamBId, sf1.placeholderB, sf1.scoreB, sf1.forfeit === "B", sf1.winnerId && sf1.winnerId === sf1.teamBId)}
-              </div>
-            </div>
-
-            <!-- CONNECTEUR GAUCHE + FINALE CENTRALE + CONNECTEUR DROIT -->
-            <div class="lg:col-span-3 flex flex-col items-center justify-center py-2">
-              <!-- Trophée / Médaillon Central -->
-              <div class="relative flex flex-col items-center mb-3">
-                <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full ${isMainTitle ? "gold-shimmer ring-4 ring-ugsel-gold/40" : "bg-ugsel-azure ring-4 ring-sky-400/30"} flex items-center justify-center shadow-2xl">
-                  ${isMainTitle
-                    ? `<svg class="w-9 h-9 sm:w-11 sm:h-11 text-ugsel-navy" fill="currentColor" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>`
-                    : `<span class="text-white font-black text-lg">5e-8e</span>`
-                  }
-                </div>
-                ${championId ? `
-                  <div class="mt-2 flex items-center gap-2 px-3 py-1 rounded-full bg-ugsel-gold text-ugsel-navy font-black text-xs shadow-lg">
-                    ${getTeamAvatarHtml(championId, "w-5 h-5 text-[9px]")}
-                    <span>${escapeHtml(championName)}</span>
-                  </div>
-                ` : ""}
-              </div>
-
-              <!-- Carte Finale -->
-              <div class="w-full p-3.5 rounded-2xl ${isMainTitle ? "bg-gradient-to-b from-ugsel-gold/25 to-ugsel-orange/20 border-2 border-ugsel-gold" : "bg-white/10 border border-sky-300/30"} space-y-2 shadow-lg">
-                <div class="text-center">
-                  <div class="text-xs font-black uppercase tracking-wider ${isMainTitle ? "text-ugsel-gold" : "text-sky-200"}">
-                    ${escapeHtml(finalMatch.label)}
-                  </div>
-                  <div class="text-[11px] text-blue-100 font-semibold">
-                    ${escapeHtml(formatMatchTime(finalMatch.time))} • ${escapeHtml(finalMatch.venue)}
-                  </div>
-                </div>
-                ${renderVisualBracketSlot(finalMatch.teamAId, finalMatch.placeholderA, finalMatch.scoreA, finalMatch.forfeit === "A", finalMatch.winnerId && finalMatch.winnerId === finalMatch.teamAId)}
-                ${renderVisualBracketSlot(finalMatch.teamBId, finalMatch.placeholderB, finalMatch.scoreB, finalMatch.forfeit === "B", finalMatch.winnerId && finalMatch.winnerId === finalMatch.teamBId)}
-                <div class="text-center text-[10px] text-amber-300 font-semibold pt-0.5">
-                  Arbitrage : ${escapeHtml(getTeamName(finalMatch.refereeTeamId, "À désigner"))}
-                </div>
-              </div>
-            </div>
-
-            <!-- DEMI-FINALE 2 (DROITE) -->
-            <div class="lg:col-span-4 space-y-2 relative">
-              <div class="flex items-center justify-between text-[11px] font-bold text-sky-200 px-1">
-                <span>${escapeHtml(sf2.label)} • ${escapeHtml(formatMatchTime(sf2.time))}</span>
-                <span>${escapeHtml(sf2.venue)}</span>
-              </div>
-              <div class="p-3 rounded-2xl bg-white/5 border border-white/15 space-y-2 backdrop-blur-xs">
-                ${renderVisualBracketSlot(sf2.teamAId, sf2.placeholderA, sf2.scoreA, sf2.forfeit === "A", sf2.winnerId && sf2.winnerId === sf2.teamAId)}
-                <div class="flex items-center justify-between px-2 text-[10px] text-amber-300 font-semibold">
-                  <span>VS</span>
-                  <span>Arb : ${escapeHtml(getTeamName(sf2.refereeTeamId, "À désigner"))}</span>
-                </div>
-                ${renderVisualBracketSlot(sf2.teamBId, sf2.placeholderB, sf2.scoreB, sf2.forfeit === "B", sf2.winnerId && sf2.winnerId === sf2.teamBId)}
-              </div>
-            </div>
-          </div>
-
-          <!-- Petite Finale / Match de classement inférieur -->
-          ${bronzeMatch ? `
-            <div class="mt-6 pt-5 border-t border-white/15 max-w-xl mx-auto">
-              <div class="p-3.5 rounded-2xl bg-white/5 border border-white/15 space-y-2">
-                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span class="font-black text-ugsel-gold uppercase">${escapeHtml(bronzeMatch.label)}</span>
-                  <span class="text-sky-200 font-semibold">${escapeHtml(formatMatchTime(bronzeMatch.time))} • ${escapeHtml(bronzeMatch.venue)}</span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  ${renderVisualBracketSlot(bronzeMatch.teamAId, bronzeMatch.placeholderA, bronzeMatch.scoreA, bronzeMatch.forfeit === "A", bronzeMatch.winnerId && bronzeMatch.winnerId === bronzeMatch.teamAId)}
-                  ${renderVisualBracketSlot(bronzeMatch.teamBId, bronzeMatch.placeholderB, bronzeMatch.scoreB, bronzeMatch.forfeit === "B", bronzeMatch.winnerId && bronzeMatch.winnerId === bronzeMatch.teamBId)}
-                </div>
-                <div class="text-right text-[10px] text-amber-300 font-semibold">
-                  Arbitrage : ${escapeHtml(getTeamName(bronzeMatch.refereeTeamId, "À désigner"))}
-                </div>
-              </div>
-            </div>
-          ` : ""}
-        </div>
-      `;
-    }
-
-    function renderKnockoutCard(m) {
-      const nameA = getTeamName(m.teamAId, m.placeholderA);
-      const nameB = getTeamName(m.teamBId, m.placeholderB);
-      const played = isMatchPlayed(m);
-      const isFinal = m.id === "ko_p1";
-
-      return `
-        <div class="bg-white rounded-2xl p-4 shadow-sm border ${isFinal ? 'border-ugsel-gold ring-2 ring-ugsel-gold/40' : 'border-slate-200'} space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${isFinal ? 'gold-shimmer text-ugsel-navy' : 'bg-ugsel-navy text-white'}">
-              ${escapeHtml(m.label)}
-            </span>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">${escapeHtml(formatMatchTime(m.time))}</span>
-              ${getVenueBadge(m.venue)}
-            </div>
-          </div>
-
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between px-3 py-2 rounded-xl ${m.winnerId && m.winnerId === m.teamAId ? 'bg-orange-50 border border-ugsel-orange/40 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
-              <div class="flex items-center gap-2 min-w-0 pr-2">
-                ${getTeamAvatarHtml(m.teamAId, "w-6 h-6 text-[10px]")}
-                <span class="text-sm truncate ${!m.teamAId ? 'italic text-slate-400' : ''}">${escapeHtml(nameA)}</span>
-              </div>
-              <span class="text-sm font-black px-2 py-0.5 rounded bg-white border border-slate-200">
-                ${m.forfeit === "A" ? "FORF." : (m.scoreA !== "" ? m.scoreA : "-")}
-              </span>
-            </div>
-            <div class="flex items-center justify-between px-3 py-2 rounded-xl ${m.winnerId && m.winnerId === m.teamBId ? 'bg-orange-50 border border-ugsel-orange/40 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
-              <div class="flex items-center gap-2 min-w-0 pr-2">
-                ${getTeamAvatarHtml(m.teamBId, "w-6 h-6 text-[10px]")}
-                <span class="text-sm truncate ${!m.teamBId ? 'italic text-slate-400' : ''}">${escapeHtml(nameB)}</span>
-              </div>
-              <span class="text-sm font-black px-2 py-0.5 rounded bg-white border border-slate-200">
-                ${m.forfeit === "B" ? "FORF." : (m.scoreB !== "" ? m.scoreB : "-")}
-              </span>
-            </div>
-          </div>
-
-          <div class="pt-1 border-t border-slate-100 flex items-center justify-between">
-            ${getRefereeBadge(m.refereeTeamId)}
-            ${played ? `<span class="text-[11px] font-bold text-emerald-600">Terminé ✓</span>` : `<span class="text-[11px] font-medium text-slate-400">En attente</span>`}
-          </div>
-        </div>
-      `;
-    }
-
     function renderPublicKnockoutView() {
       const resolved = resolveKnockoutMatches();
-      const byId = {};
-      resolved.forEach(m => byId[m.id] = m);
+      const { ranking, placedIds } = computeFinalTournamentRanking();
+      const totalTeams = state.config.numTeams;
 
-      const { ranking } = computeFinalTournamentRanking();
-      const totalTeams = state.teams.length;
-      const rankingMap = {};
-      ranking.forEach(r => rankingMap[r.rank] = r.teamId);
+      const renderBracketCard = (rm, highlight = false) => {
+        if (!rm) return "";
+        const played = isMatchPlayed(rm);
+        const nameA = getTeamName(rm.teamAId, rm.placeholderA);
+        const nameB = getTeamName(rm.teamBId, rm.placeholderB);
+        const winA = played && rm.winnerId === rm.teamAId;
+        const winB = played && rm.winnerId === rm.teamBId;
 
-      let finalRows = "";
-      for (let r = 1; r <= totalTeams; r++) {
-        const tId = rankingMap[r];
-        let medal = `<span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center">${r}</span>`;
-        if (r === 1) medal = `<span class="w-7 h-7 rounded-lg gold-shimmer text-ugsel-navy font-black text-xs flex items-center justify-center shadow">🥇 1</span>`;
-        else if (r === 2) medal = `<span class="w-7 h-7 rounded-lg bg-slate-300 text-slate-900 font-black text-xs flex items-center justify-center">🥈 2</span>`;
-        else if (r === 3) medal = `<span class="w-7 h-7 rounded-lg bg-amber-600 text-white font-black text-xs flex items-center justify-center">🥉 3</span>`;
-
-        finalRows += `
-          <div class="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 last:border-b-0 ${r === 1 ? 'bg-amber-50/60' : ''}">
-            <div class="flex items-center gap-3">
-              ${medal}
-              ${tId ? getTeamAvatarHtml(tId, "w-7 h-7 text-[11px]") : ""}
-              <span class="text-sm ${tId ? 'font-bold text-ugsel-navy' : 'italic text-slate-400'}">
-                ${tId ? escapeHtml(getTeamName(tId)) : "En attente des matchs de classement"}
-              </span>
+        return `
+          <div class="rounded-2xl border ${highlight ? 'border-ugsel-gold bg-white shadow-lg ring-2 ring-ugsel-gold/40' : 'border-slate-200/90 bg-white shadow-sm'} overflow-hidden">
+            <div class="px-3.5 py-2 ${highlight ? 'gold-shimmer text-ugsel-navy' : 'bg-ugsel-navy text-white'} flex items-center justify-between gap-2 text-[11px] font-extrabold">
+              <span class="truncate">${escapeHtml(rm.label)}</span>
+              <span class="shrink-0 opacity-90">🕒 ${escapeHtml(formatMatchTime(rm.time))}</span>
             </div>
-            ${r === 1 && tId ? `<span class="text-xs font-extrabold uppercase px-2.5 py-1 rounded-lg bg-ugsel-gold text-ugsel-navy">Champion de France</span>` : ""}
+            <div class="p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl ${winA ? 'bg-emerald-50 border border-emerald-200 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
+                <div class="min-w-0 flex-1 text-xs sm:text-sm ${!rm.teamAId ? 'italic text-slate-400 font-medium' : ''}">
+                  ${getTeamBadgeInline(rm.teamAId, nameA, false, "w-7 h-7 text-[11px]")}
+                </div>
+                <span class="px-2 py-0.5 rounded-md text-xs font-black ${winA ? 'bg-ugsel-orange text-white' : 'bg-white border border-slate-200 text-slate-700'}">
+                  ${played ? (rm.forfeit === "A" ? "F" : rm.scoreA) : "-"}
+                </span>
+              </div>
+
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl ${winB ? 'bg-emerald-50 border border-emerald-200 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
+                <div class="min-w-0 flex-1 text-xs sm:text-sm ${!rm.teamBId ? 'italic text-slate-400 font-medium' : ''}">
+                  ${getTeamBadgeInline(rm.teamBId, nameB, false, "w-7 h-7 text-[11px]")}
+                </div>
+                <span class="px-2 py-0.5 rounded-md text-xs font-black ${winB ? 'bg-ugsel-orange text-white' : 'bg-white border border-slate-200 text-slate-700'}">
+                  ${played ? (rm.forfeit === "B" ? "F" : rm.scoreB) : "-"}
+                </span>
+              </div>
+
+              <div class="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                ${getVenueBadge(rm.venue)}
+                ${getRefereeBadge(rm.refereeTeamId)}
+              </div>
+            </div>
           </div>
         `;
-      }
+      };
 
-      // Affichage arbre visuel pour 2 poules (10 équipes) ou fallback cartes
-      let bracketsHtml = "";
-      if (state.config.numPools === 2 && byId["ko_sf1"] && byId["ko_sf2"] && byId["ko_p1"]) {
-        bracketsHtml += renderVisualSemiFinalTree(
-          "1/2 Finales & Finale Nationale",
-          "Places 1 à 4 • Salle ND Bourgenay • Matinée Jour 2",
-          byId["ko_sf1"],
-          byId["ko_sf2"],
-          byId["ko_p1"],
-          byId["ko_p3"],
-          true
-        );
-
-        if (byId["ko_b_sf1"] && byId["ko_b_sf2"] && byId["ko_p5"]) {
-          bracketsHtml += renderVisualSemiFinalTree(
-            "Matchs de Classement (Places 5 à 8)",
-            "Places 5 à 8 • Salle Beauséjour • Matinée Jour 2",
-            byId["ko_b_sf1"],
-            byId["ko_b_sf2"],
-            byId["ko_p5"],
-            byId["ko_p7"],
-            false
-          );
-        }
-
-        if (byId["ko_p9"]) {
-          const m9 = byId["ko_p9"];
-          bracketsHtml += `
-            <div class="rounded-3xl overflow-hidden shadow-lg border-2 border-ugsel-orange/60 bg-gradient-to-r from-[#0A2264] via-[#0E2F85] to-[#0A2264] text-white p-5 sm:p-6">
-              <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+      const renderVisualTreeSection = (title, subtitle, sf1, sf2, finalMatch, thirdMatch, isMainTitleBracket = true) => {
+        const championId = finalMatch?.winnerId || null;
+        return `
+          <div class="rounded-3xl overflow-hidden shadow-xl border ${isMainTitleBracket ? 'border-ugsel-gold/60' : 'border-slate-300'}">
+            <div class="ugsel-gradient px-6 py-5 text-white relative overflow-hidden">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
                 <div>
-                  <span class="inline-block px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-widest bg-ugsel-orange text-white mb-1">
-                    Places 9 & 10 • ${escapeHtml(m9.venue)} • Matinée ${escapeHtml(state.config.day2Label || "Jour 2")}
+                  <span class="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${isMainTitleBracket ? 'bg-ugsel-gold text-ugsel-navy' : 'bg-ugsel-azure text-white'}">
+                    ${escapeHtml(subtitle)}
                   </span>
-                  <h3 class="text-xl sm:text-2xl font-black uppercase text-white">${escapeHtml(m9.label)}</h3>
+                  <h3 class="text-xl sm:text-2xl font-black tracking-tight mt-1">${escapeHtml(title)}</h3>
                 </div>
-                <div class="text-xs font-bold text-sky-200 bg-white/10 px-3 py-2 rounded-xl border border-white/15">
-                  ${escapeHtml(formatMatchTime(m9.time))} • Arbitrage : <strong class="text-ugsel-gold">${escapeHtml(getTeamName(m9.refereeTeamId, "À désigner"))}</strong>
+                <div class="text-xs text-sky-200 font-semibold">
+                  ${escapeHtml(formatMatchTime("Jour 2"))} • Demi-finales croisées & Finales
                 </div>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${renderVisualBracketSlot(m9.teamAId, m9.placeholderA, m9.scoreA, m9.forfeit === "A", m9.winnerId && m9.winnerId === m9.teamAId)}
-                ${renderVisualBracketSlot(m9.teamBId, m9.placeholderB, m9.scoreB, m9.forfeit === "B", m9.winnerId && m9.winnerId === m9.teamBId)}
               </div>
             </div>
-          `;
-        }
-      } else {
-        const topMatches = resolved.filter(m => m.bracket === "TOP");
-        const bottomMatches = resolved.filter(m => m.bracket !== "TOP");
-        bracketsHtml = `
-          <div class="space-y-4">
-            <h3 class="text-xl font-black text-ugsel-navy">Tableau Principal</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              ${topMatches.map(m => renderKnockoutCard(m)).join("")}
+
+            <div class="bg-gradient-to-b from-slate-900 via-[#0A2264] to-slate-900 p-5 sm:p-8">
+              <div class="grid grid-cols-1 lg:grid-cols-11 gap-6 items-center">
+                <div class="lg:col-span-4 space-y-3">
+                  <div class="text-center text-[11px] font-extrabold uppercase tracking-widest text-sky-300">Demi-Finale 1</div>
+                  ${renderBracketCard(sf1, false)}
+                </div>
+
+                <div class="lg:col-span-3 flex flex-col items-center justify-center space-y-4">
+                  <div class="flex flex-col items-center text-center">
+                    <div class="w-16 h-16 rounded-2xl ${isMainTitleBracket ? 'gold-shimmer text-ugsel-navy' : 'bg-sky-500/20 text-sky-200 border border-sky-400/40'} flex items-center justify-center shadow-lg mb-2">
+                      ${isMainTitleBracket
+                        ? `<svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>`
+                        : `<span class="font-black text-lg">5-8</span>`
+                      }
+                    </div>
+                    ${championId ? `
+                      <div class="px-3 py-1.5 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 text-white flex items-center gap-2">
+                        ${getTeamAvatarHtml(championId, "w-6 h-6 text-[10px]")}
+                        <span class="text-xs font-black text-ugsel-gold">${escapeHtml(getTeamName(championId))}</span>
+                      </div>
+                    ` : `<span class="text-[11px] font-bold uppercase tracking-wider text-sky-200/80">${isMainTitleBracket ? 'Titre National UGSEL 2027' : 'Places 5 à 8'}</span>`}
+                  </div>
+
+                  <div class="w-full space-y-4">
+                    ${renderBracketCard(finalMatch, isMainTitleBracket)}
+                    ${renderBracketCard(thirdMatch, false)}
+                  </div>
+                </div>
+
+                <div class="lg:col-span-4 space-y-3">
+                  <div class="text-center text-[11px] font-extrabold uppercase tracking-widest text-sky-300">Demi-Finale 2</div>
+                  ${renderBracketCard(sf2, false)}
+                </div>
+              </div>
             </div>
           </div>
-          ${bottomMatches.length > 0 ? `
-            <div class="space-y-4">
-              <h3 class="text-xl font-black text-ugsel-navy">Matchs de Classement</h3>
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                ${bottomMatches.map(m => renderKnockoutCard(m)).join("")}
-              </div>
-            </div>
-          ` : ""}
+        `;
+      };
+
+      const sf1 = resolved.find(m => m.id === "ko_sf1");
+      const sf2 = resolved.find(m => m.id === "ko_sf2");
+      const fin = resolved.find(m => m.id === "ko_p1");
+      const p3 = resolved.find(m => m.id === "ko_p3");
+
+      const bSf1 = resolved.find(m => m.id === "ko_b_sf1");
+      const bSf2 = resolved.find(m => m.id === "ko_b_sf2");
+      const p5 = resolved.find(m => m.id === "ko_p5");
+      const p7 = resolved.find(m => m.id === "ko_p7");
+      const p9 = resolved.find(m => m.id === "ko_p9");
+
+      const otherMatches = resolved.filter(m =>
+        !["ko_sf1", "ko_sf2", "ko_p1", "ko_p3", "ko_b_sf1", "ko_b_sf2", "ko_p5", "ko_p7", "ko_p9"].includes(m.id)
+      );
+
+      let podiumRows = "";
+      for (let pos = 1; pos <= totalTeams; pos++) {
+        const entry = ranking.find(r => r.rank === pos);
+        const medal = pos === 1 ? "🥇" : pos === 2 ? "🥈" : pos === 3 ? "🥉" : `${pos}e`;
+        const rowBg = pos === 1
+          ? "bg-amber-50/90 border-l-4 border-l-ugsel-gold"
+          : pos === 2
+            ? "bg-slate-50 border-l-4 border-l-slate-400"
+            : pos === 3
+              ? "bg-orange-50/60 border-l-4 border-l-ugsel-orange"
+              : "";
+
+        podiumRows += `
+          <tr class="border-b border-slate-100 last:border-b-0 ${rowBg}">
+            <td class="py-2.5 px-3 font-black text-sm text-ugsel-navy w-16 text-center">${medal}</td>
+            <td class="py-2.5 px-3">
+              ${entry
+                ? `<div class="font-bold text-ugsel-navy text-sm">${getTeamBadgeInline(entry.teamId, "", false, "w-7 h-7 text-[11px]")}</div>`
+                : `<span class="text-xs italic text-slate-400">En attente du résultat</span>`
+              }
+            </td>
+          </tr>
         `;
       }
 
       return `
         <div class="space-y-8 animate-fade-in">
-          <!-- Arbres des Phases Finales -->
-          ${bracketsHtml}
+          ${(sf1 && sf2 && fin)
+            ? renderVisualTreeSection(
+                "Tableau Final — Titre National UGSEL 2027",
+                "Places 1 à 4 (2 premiers de chaque poule)",
+                sf1, sf2, fin, p3, true
+              )
+            : ""}
 
-          <!-- Classement Général Final -->
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <div class="ugsel-gradient px-5 py-4 flex items-center justify-between">
-              <div>
-                <h2 class="text-white font-black text-lg sm:text-xl">Classement Général Final du Championnat</h2>
-                <p class="text-xs text-sky-200">${escapeHtml(state.config.day2Label || "Jour 2")} (Matinée) — Places 1-4 à ND Bourgenay (Finale à 11h30) • Places 5-10 à Beauséjour.</p>
+          ${(bSf1 && bSf2 && p5)
+            ? renderVisualTreeSection(
+                "Tableau de Classement — Places 5 à 8",
+                "3e et 4e de chaque poule",
+                bSf1, bSf2, p5, p7, false
+              )
+            : ""}
+
+          ${p9 ? `
+            <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-md border border-slate-200 max-w-2xl mx-auto space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="px-3 py-1 rounded-lg bg-slate-800 text-white text-xs font-black uppercase tracking-wider">Match de Classement Final</span>
+                <span class="text-xs font-bold text-slate-500">5e Poule A vs 5e Poule B</span>
               </div>
-              <span class="px-3 py-1 rounded-xl bg-ugsel-gold text-ugsel-navy font-black text-xs">1 à ${totalTeams}</span>
+              ${renderBracketCard(p9, false)}
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
-              <div>${finalRows}</div>
-              <div class="p-6 bg-slate-50 flex flex-col justify-center">
-                <h3 class="font-extrabold text-ugsel-navy text-base mb-2">Organisation des 2 Journées</h3>
-                <ul class="space-y-2 text-xs sm:text-sm text-slate-600">
-                  <li class="flex items-start gap-2">
-                    <span class="text-ugsel-navy font-black">•</span>
-                    <span><strong>${escapeHtml(state.config.day1Label || "Jour 1")} (à partir de 08h30, 1 match / 50 min) :</strong> Poule A intégralement à la <strong>Salle Beauséjour</strong> et Poule B intégralement à la <strong>Salle ND Bourgenay</strong>.</span>
-                  </li>
-                  <li class="flex items-start gap-2">
-                    <span class="text-ugsel-orange font-black">•</span>
-                    <span><strong>${escapeHtml(state.config.day2Label || "Jour 2")} — Places 1 à 4 (Salle ND Bourgenay) :</strong> 1/2 finales croisées (1er A vs 2e B et 1er B vs 2e A), Petite Finale puis <strong>Grande Finale à 11h30</strong>.</span>
-                  </li>
-                  <li class="flex items-start gap-2">
-                    <span class="text-ugsel-azure font-black">•</span>
-                    <span><strong>${escapeHtml(state.config.day2Label || "Jour 2")} — Places 5 à 10 (Salle Beauséjour) :</strong> 1/2 finales de classement (3e A vs 4e B et 3e B vs 4e A), matchs 5e/6e et 7e/8e, et match <strong>9e/10e place</strong> (5e Poule A vs 5e Poule B).</span>
-                  </li>
-                </ul>
-              </div>
+          ` : ""}
+
+          ${otherMatches.length > 0 ? `
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              ${otherMatches.map(m => renderBracketCard(m, false)).join("")}
             </div>
+          ` : ""}
+
+          <div class="bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden max-w-2xl mx-auto">
+            <div class="gold-shimmer px-5 py-4 text-ugsel-navy">
+              <h3 class="font-black text-lg leading-tight">Classement Final Officiel</h3>
+              <p class="text-xs font-bold opacity-80">Toutes les équipes classées (1 à ${totalTeams})</p>
+            </div>
+            <table class="w-full text-left border-collapse">
+              <tbody>
+                ${podiumRows}
+              </tbody>
+            </table>
           </div>
         </div>
       `;
