@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Championnat de France UGSEL Basket 2027 - Les Sables d'Olonne</title>
+  <meta name="theme-color" content="#0A2264" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="UGSEL Basket 2027" />
+  <link id="dynamic-manifest" rel="manifest" href="" />
+  <link id="apple-touch-icon" rel="apple-touch-icon" href="" />
   <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -167,6 +173,16 @@
             <span id="sync-text" class="hidden md:inline">Synchronisé</span>
           </div>
 
+          <!-- Install App Button (PWA) -->
+          <button id="install-app-btn" onclick="triggerPwaInstall()" title="Installer l'application sur l'écran d'accueil"
+            class="hidden items-center gap-1.5 px-3 py-2 rounded-xl bg-ugsel-gold hover:bg-amber-400 text-ugsel-navy text-xs font-black shadow-md transition active:scale-95">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            <span class="hidden sm:inline">Installer l'appli</span>
+            <span class="sm:hidden">Installer</span>
+          </button>
+
           <!-- Refresh Button -->
           <button onclick="fetchFromGoogleSheets(true)" title="Actualiser les résultats"
             class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white transition active:scale-95">
@@ -217,6 +233,44 @@
       </div>
     </div>
   </footer>
+
+  <!-- iOS / Safari Install Guide Modal -->
+  <div id="ios-install-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/75 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden animate-fade-in">
+      <div class="ugsel-gradient p-5 text-white flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-ugsel-gold text-ugsel-navy flex items-center justify-center font-black shadow">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-bold text-base sm:text-lg leading-tight">Installer sur Smartphone</h3>
+            <p class="text-xs text-blue-200">Accès direct depuis votre écran d'accueil</p>
+          </div>
+        </div>
+        <button onclick="closeIosInstallModal()" class="p-2 rounded-lg hover:bg-white/10 transition text-white">✕</button>
+      </div>
+      <div class="p-5 space-y-4 text-sm text-slate-700">
+        <p class="font-medium text-slate-600">Pour installer l'application <strong>UGSEL Basket 2027</strong> sur votre téléphone :</p>
+        <div class="space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs sm:text-sm">
+          <div class="flex items-start gap-2.5">
+            <span class="w-6 h-6 rounded-full bg-ugsel-navy text-white font-black text-xs flex items-center justify-center shrink-0 mt-0.5">1</span>
+            <span><strong>Sur iPhone / iPad (Safari) :</strong> appuyez sur l'icône <strong>Partager</strong> <span class="inline-block px-1.5 py-0.5 bg-white border border-slate-300 rounded font-bold text-ugsel-azure">⍐</span> en bas de l'écran, puis choisissez <strong>« Sur l'écran d'accueil »</strong>.</span>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="w-6 h-6 rounded-full bg-ugsel-orange text-white font-black text-xs flex items-center justify-center shrink-0 mt-0.5">2</span>
+            <span><strong>Sur Android (Chrome) :</strong> ouvrez le menu <strong>⋮</strong> en haut à droite puis appuyez sur <strong>« Installer l'application »</strong> ou <strong>« Ajouter à l'écran d'accueil »</strong>.</span>
+          </div>
+        </div>
+        <div class="flex justify-end">
+          <button onclick="closeIosInstallModal()" class="px-5 py-2.5 rounded-xl bg-ugsel-navy text-white text-xs sm:text-sm font-bold shadow">
+            Compris
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     /*************************************************************************
@@ -282,11 +336,155 @@
       if (customLogo) {
         container.innerHTML = `<img src="${customLogo}" alt="Logo UGSEL 2027" class="w-full h-full object-contain" />`;
         document.getElementById('dynamic-favicon').href = customLogo;
+        setupPwaManifestAndIcons(customLogo);
       } else {
         container.innerHTML = OFFICIAL_LOGO_SVG;
         const encoded = encodeURIComponent(OFFICIAL_LOGO_SVG.trim());
-        document.getElementById('dynamic-favicon').href = `data:image/svg+xml,${encoded}`;
+        const svgUrl = `data:image/svg+xml,${encoded}`;
+        document.getElementById('dynamic-favicon').href = svgUrl;
+        setupPwaManifestAndIcons(null);
       }
+    }
+
+    /*************************************************************************
+     * 1B. SUPPORT PWA (INSTALLATION SUR SMARTPHONE ANDROID & IOS)
+     *************************************************************************/
+    let deferredInstallPrompt = null;
+
+    function setupPwaManifestAndIcons(customDataUrl) {
+      // Génère une icône PNG 512x512 haute netteté pour Android / iOS
+      const generatePngIcon = (callback) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#0A2264";
+        ctx.fillRect(0, 0, 512, 512);
+
+        const img = new Image();
+        img.onload = () => {
+          const pad = 36;
+          const size = 512 - pad * 2;
+          const scale = Math.min(size / img.width, size / img.height);
+          const w = img.width * scale;
+          const h = img.height * scale;
+          ctx.drawImage(img, (512 - w) / 2, (512 - h) / 2, w, h);
+          callback(canvas.toDataURL("image/png"));
+        };
+        if (customDataUrl) {
+          img.src = customDataUrl;
+        } else {
+          const svgBlob = new Blob([OFFICIAL_LOGO_SVG.trim()], { type: "image/svg+xml;charset=utf-8" });
+          const url = URL.createObjectURL(svgBlob);
+          img.onload = () => {
+            const pad = 36;
+            const size = 512 - pad * 2;
+            const scale = Math.min(size / img.width, size / img.height);
+            const w = img.width * scale;
+            const h = img.height * scale;
+            ctx.drawImage(img, (512 - w) / 2, (512 - h) / 2, w, h);
+            URL.revokeObjectURL(url);
+            callback(canvas.toDataURL("image/png"));
+          };
+          img.src = url;
+        }
+      };
+
+      generatePngIcon((pngIconUrl) => {
+        const appleIcon = document.getElementById("apple-touch-icon");
+        if (appleIcon) appleIcon.href = pngIconUrl;
+
+        const manifest = {
+          name: "Championnat de France UGSEL Basket 2027",
+          short_name: "UGSEL 2027",
+          description: "Suivi en direct des poules, horaires, arbitrages et phases finales - Les Sables d'Olonne 2027",
+          start_url: window.location.href,
+          display: "standalone",
+          orientation: "portrait",
+          background_color: "#0A2264",
+          theme_color: "#0A2264",
+          icons: [
+            {
+              src: pngIconUrl,
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "any maskable"
+            }
+          ]
+        };
+
+        const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        const manifestLink = document.getElementById("dynamic-manifest");
+        if (manifestLink) manifestLink.href = manifestUrl;
+      });
+    }
+
+    function updateInstallButtonVisibility() {
+      const btn = document.getElementById("install-app-btn");
+      if (!btn) return;
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      if (isStandalone) {
+        btn.classList.add("hidden");
+        btn.classList.remove("flex");
+        return;
+      }
+      const isMobileOrTablet = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      if (deferredInstallPrompt || isMobileOrTablet) {
+        btn.classList.remove("hidden");
+        btn.classList.add("flex");
+      }
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallButtonVisibility();
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredInstallPrompt = null;
+      updateInstallButtonVisibility();
+      showToast("Application UGSEL 2027 installée sur votre appareil !", "success");
+    });
+
+    async function triggerPwaInstall() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === "accepted") {
+          deferredInstallPrompt = null;
+          updateInstallButtonVisibility();
+        }
+      } else {
+        const modal = document.getElementById("ios-install-modal");
+        if (modal) {
+          modal.classList.remove("hidden");
+          modal.classList.add("flex");
+        }
+      }
+    }
+
+    function closeIosInstallModal() {
+      const modal = document.getElementById("ios-install-modal");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+    }
+
+    // Enregistrement d'un Service Worker minimal en mémoire pour activer l'installabilité PWA complète
+    if ("serviceWorker" in navigator) {
+      const swCode = `
+        self.addEventListener('install', (e) => self.skipWaiting());
+        self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+        self.addEventListener('fetch', (e) => {});
+      `;
+      try {
+        const swBlob = new Blob([swCode], { type: "application/javascript" });
+        const swUrl = URL.createObjectURL(swBlob);
+        navigator.serviceWorker.register(swUrl).catch(() => {});
+      } catch (e) {}
     }
 
     /*************************************************************************
@@ -3003,6 +3201,7 @@
     window.addEventListener("DOMContentLoaded", () => {
       state = createDefaultState();
       applyBranding();
+      updateInstallButtonVisibility();
       fetchFromGoogleSheets(false);
     });
   </script>
