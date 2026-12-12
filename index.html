@@ -507,6 +507,12 @@
       phase: "ALL"
     };
 
+    // Étapes sélectionnées dans les tableaux de phases finales (style Tournify)
+    let koActiveRound = {
+      top: "SF",
+      bottom: "SF"
+    };
+
     function createDefaultState() {
       const teamLetters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
       const defaultTeams = teamLetters.map((letter, idx) => ({
@@ -557,889 +563,101 @@
     }
 
     /*************************************************************************
-     * 3. GÉNÉRATION DES MATCHS DE POULES & ATTRIBUTION ÉQUITABLE DES ARBITRES
+     * 3. OUTILS UTILITAIRES, AVATARS & MODALES
      *************************************************************************/
-    function getPoolLetter(index) {
-      return String.fromCharCode(65 + index); // A, B, C...
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
     }
 
-    function normalizeSlot(str) {
-      return (str || "").trim().toLowerCase().replace(/\s+/g, " ");
+    function getPoolLetter(poolIndex) {
+      return String.fromCharCode(65 + Number(poolIndex || 0));
     }
 
-    /**
-     * Vérifie si un créneau (salle + horaire) est déjà occupé par un autre match
-     * (toutes phases confondues : poules + phases finales).
-     */
-    function findScheduleConflict(matchId, venue, time) {
-      const normVenue = normalizeSlot(venue);
-      const normTime = normalizeSlot(time);
-      if (!normVenue || !normTime) return null;
+    function getTeamById(teamId) {
+      if (!teamId || !state?.teams) return null;
+      return state.teams.find(t => t.id === teamId) || null;
+    }
 
-      // 1. Vérifier dans les matchs de poule
-      for (const m of state.poolMatches) {
-        if (m.id === matchId) continue;
-        if (normalizeSlot(m.venue) === normVenue && normalizeSlot(m.time) === normTime) {
-          return {
-            stage: `Poule ${getPoolLetter(m.poolIndex)}`,
-            matchLabel: `${getTeamName(m.teamAId)} vs ${getTeamName(m.teamBId)}`,
-            venue: m.venue,
-            time: m.time
-          };
-        }
+    function getTeamName(teamId, fallback = "À déterminer") {
+      const t = getTeamById(teamId);
+      return t ? t.name : fallback;
+    }
+
+    const TEAM_COLORS = [
+      "bg-ugsel-navy text-white",
+      "bg-ugsel-azure text-white",
+      "bg-ugsel-orange text-white",
+      "bg-emerald-600 text-white",
+      "bg-indigo-600 text-white",
+      "bg-amber-500 text-ugsel-navy",
+      "bg-rose-600 text-white",
+      "bg-teal-600 text-white",
+      "bg-purple-600 text-white",
+      "bg-cyan-700 text-white"
+    ];
+
+    function getTeamAvatarHtml(teamId, sizeClass = "w-7 h-7 text-[11px]") {
+      const t = getTeamById(teamId);
+      if (!t) {
+        return `<span class="${sizeClass} rounded-full bg-slate-200 text-slate-400 font-black inline-flex items-center justify-center shrink-0">?</span>`;
       }
-
-      // 2. Vérifier dans les matchs de phases finales
-      const resolvedKO = resolveKnockoutMatches();
-      for (const rm of resolvedKO) {
-        if (rm.id === matchId) continue;
-        if (normalizeSlot(rm.venue) === normVenue && normalizeSlot(rm.time) === normTime) {
-          const nA = getTeamName(rm.teamAId, rm.placeholderA);
-          const nB = getTeamName(rm.teamBId, rm.placeholderB);
-          return {
-            stage: rm.label,
-            matchLabel: `${nA} vs ${nB}`,
-            venue: rm.venue,
-            time: rm.time
-          };
-        }
+      if (t.logoDataUrl) {
+        return `<img src="${t.logoDataUrl}" alt="${escapeHtml(t.name)}" class="${sizeClass} rounded-full object-cover bg-white border border-slate-200 shrink-0 shadow-2xs" />`;
       }
-
-      return null;
+      const idx = state.teams.findIndex(x => x.id === teamId);
+      const colorClass = TEAM_COLORS[(idx >= 0 ? idx : 0) % TEAM_COLORS.length];
+      const initials = t.name.replace(/^Équipe\s+/i, "").slice(0, 2).toUpperCase();
+      return `<span class="${sizeClass} rounded-full ${colorClass} font-black inline-flex items-center justify-center shrink-0 shadow-2xs">${escapeHtml(initials)}</span>`;
     }
 
-    function generateBalancedPoolMatches(targetState) {
-      const { numPools, venues } = targetState.config;
-      const allMatches = [];
-      // 1 match toutes les 50 minutes à partir de 08h30 sur le Jour 1
-      // (10 matchs par poule : 08h30 -> 16h00, fin du 10e match à 16h50)
-      const day1Slots = [
-        "Jour 1 - 08h30",
-        "Jour 1 - 09h20",
-        "Jour 1 - 10h10",
-        "Jour 1 - 11h00",
-        "Jour 1 - 11h50",
-        "Jour 1 - 12h40",
-        "Jour 1 - 13h30",
-        "Jour 1 - 14h20",
-        "Jour 1 - 15h10",
-        "Jour 1 - 16h00",
-        "Jour 1 - 16h50",
-        "Jour 1 - 17h40"
-      ];
+    function getTeamBadgeInline(teamId, fallback = "À déterminer", reverse = false, sizeClass = "w-6 h-6 text-[10px]") {
+      const name = getTeamName(teamId, fallback);
+      const avatar = getTeamAvatarHtml(teamId, sizeClass);
+      const label = teamId
+        ? `<span class="line-clamp-2 break-words leading-tight">${escapeHtml(name)}</span>`
+        : `<span class="italic text-slate-400 line-clamp-2 break-words leading-tight">${escapeHtml(name)}</span>`;
 
-      // Suivi des créneaux déjà utilisés par salle pour éviter tout conflit dès la génération
-      const usedSlotsByVenue = {};
-
-      for (let p = 0; p < numPools; p++) {
-        const poolTeams = targetState.teams.filter(t => t.poolIndex === p);
-        const n = poolTeams.length;
-        if (n < 2) continue;
-
-        // Par défaut, tous les matchs d'une même poule sont affectés à une même salle
-        const assignedVenue = venues && venues.length > 0
-          ? venues[p % venues.length]
-          : "Salle Beauséjour";
-
-        if (!usedSlotsByVenue[assignedVenue]) {
-          usedSlotsByVenue[assignedVenue] = new Set();
-        }
-
-        // Algorithme Round-Robin (méthode du cercle) pour équilibrer les journées
-        const list = [...poolTeams];
-        if (n % 2 === 1) list.push({ id: "BYE", name: "Exempt" });
-        const totalRounds = list.length - 1;
-        const half = list.length / 2;
-        const rounds = [];
-
-        for (let r = 0; r < totalRounds; r++) {
-          const roundPairs = [];
-          for (let i = 0; i < half; i++) {
-            const tA = list[i];
-            const tB = list[list.length - 1 - i];
-            if (tA.id !== "BYE" && tB.id !== "BYE") {
-              roundPairs.push(r % 2 === 0 ? [tA, tB] : [tB, tA]);
-            }
-          }
-          rounds.push(roundPairs);
-          // Rotation
-          const fixed = list[0];
-          const rest = list.slice(1);
-          rest.unshift(rest.pop());
-          list.splice(0, list.length, fixed, ...rest);
-        }
-
-        // Création des objets matchs avec attribution d'arbitre de la même poule
-        const refCounts = {};
-        poolTeams.forEach(t => refCounts[t.id] = 0);
-
-        let slotSearchIdx = 0;
-        rounds.forEach((pairs, rIdx) => {
-          const busyInRound = new Set();
-          pairs.forEach(pair => {
-            busyInRound.add(pair[0].id);
-            busyInRound.add(pair[1].id);
-          });
-
-          pairs.forEach((pair, pairIdx) => {
-            let candidates = poolTeams.filter(t => t.id !== pair[0].id && t.id !== pair[1].id);
-            const freeInRound = candidates.filter(t => !busyInRound.has(t.id));
-            if (freeInRound.length > 0) {
-              candidates = freeInRound;
-            }
-
-            candidates.sort((a, b) => (refCounts[a.id] || 0) - (refCounts[b.id] || 0));
-            const chosenRef = candidates.length > 0 ? candidates[0] : null;
-            if (chosenRef) {
-              refCounts[chosenRef.id] = (refCounts[chosenRef.id] || 0) + 1;
-            }
-
-            // Trouver le prochain créneau libre dans cette salle
-            let timeSlot = day1Slots[slotSearchIdx] || `Jour 1 - Créneau ${slotSearchIdx + 1}`;
-            while (usedSlotsByVenue[assignedVenue].has(normalizeSlot(timeSlot))) {
-              slotSearchIdx++;
-              timeSlot = day1Slots[slotSearchIdx] || `Jour 1 - Créneau ${slotSearchIdx + 1}`;
-            }
-            usedSlotsByVenue[assignedVenue].add(normalizeSlot(timeSlot));
-            slotSearchIdx++;
-
-            allMatches.push({
-              id: `pm_${p}_${rIdx}_${pairIdx}_${Date.now().toString(36).slice(-3)}`,
-              phase: "POULE",
-              poolIndex: p,
-              round: rIdx + 1,
-              teamAId: pair[0].id,
-              teamBId: pair[1].id,
-              scoreA: "",
-              scoreB: "",
-              forfeit: "NONE", // "NONE", "A", "B"
-              venue: assignedVenue,
-              time: timeSlot,
-              refereeTeamId: chosenRef ? chosenRef.id : ""
-            });
-          });
-        });
+      if (reverse) {
+        return `<span class="inline-flex items-center justify-end gap-2 min-w-0">${label}${avatar}</span>`;
       }
-      return allMatches;
+      return `<span class="inline-flex items-center gap-2 min-w-0">${avatar}${label}</span>`;
     }
 
-    function rebalancePoolReferees() {
-      const { numPools } = state.config;
-      for (let p = 0; p < numPools; p++) {
-        const poolTeams = state.teams.filter(t => t.poolIndex === p);
-        const matches = state.poolMatches.filter(m => m.poolIndex === p);
-        const refCounts = {};
-        poolTeams.forEach(t => refCounts[t.id] = 0);
-
-        matches.forEach(m => {
-          const candidates = poolTeams
-            .filter(t => t.id !== m.teamAId && t.id !== m.teamBId)
-            .sort((a, b) => (refCounts[a.id] || 0) - (refCounts[b.id] || 0));
-
-          if (candidates.length > 0) {
-            m.refereeTeamId = candidates[0].id;
-            refCounts[candidates[0].id]++;
-          }
-        });
-      }
-      saveState();
-      renderApp();
-      showToast("Arbitrage des poules rééquilibré automatiquement !", "success");
+    function getVenueBadge(venue) {
+      if (!venue) return "";
+      const isBourgenay = venue.toLowerCase().includes("bourgenay");
+      const cls = isBourgenay
+        ? "bg-orange-50 text-ugsel-orange border-orange-200"
+        : "bg-sky-50 text-ugsel-azure border-sky-200";
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold ${cls}">
+        <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        ${escapeHtml(venue)}
+      </span>`;
     }
 
-    /*************************************************************************
-     * 4. ALGORITHME DE CLASSEMENT STRICT
-     *    1. Points (V=2, D=1, F=0)
-     *    2. Goal-average particulier (points entre ex-aequo, diff pts entre ex-aequo, pts marqués entre ex-aequo)
-     *    3. Goal-average général (Différence totale PP - PC)
-     *    4. Meilleure attaque (Total PP)
-     *************************************************************************/
-    function isMatchPlayed(m) {
-      if (m.forfeit === "A" || m.forfeit === "B") return true;
-      return m.scoreA !== "" && m.scoreB !== "" && !isNaN(Number(m.scoreA)) && !isNaN(Number(m.scoreB));
-    }
-
-    function computePoolStandings(poolIndex) {
-      const { ptsWin, ptsLoss, ptsForfeit } = state.config;
-      const poolTeams = state.teams.filter(t => t.poolIndex === poolIndex);
-      const matches = state.poolMatches.filter(m => m.poolIndex === poolIndex && isMatchPlayed(m));
-
-      const statsMap = {};
-      poolTeams.forEach(t => {
-        statsMap[t.id] = {
-          team: t,
-          pts: 0,
-          played: 0,
-          wins: 0,
-          losses: 0,
-          forfeits: 0,
-          pf: 0,
-          pa: 0,
-          diff: 0
-        };
-      });
-
-      matches.forEach(m => {
-        const sA = statsMap[m.teamAId];
-        const sB = statsMap[m.teamBId];
-        if (!sA || !sB) return;
-
-        sA.played++;
-        sB.played++;
-
-        if (m.forfeit === "A") {
-          const scoreB = m.scoreB !== "" ? Number(m.scoreB) : 20;
-          const scoreA = m.scoreA !== "" ? Number(m.scoreA) : 0;
-          sA.forfeits++;
-          sA.pts += Number(ptsForfeit);
-          sA.pf += scoreA;
-          sA.pa += scoreB;
-
-          sB.wins++;
-          sB.pts += Number(ptsWin);
-          sB.pf += scoreB;
-          sB.pa += scoreA;
-        } else if (m.forfeit === "B") {
-          const scoreA = m.scoreA !== "" ? Number(m.scoreA) : 20;
-          const scoreB = m.scoreB !== "" ? Number(m.scoreB) : 0;
-          sB.forfeits++;
-          sB.pts += Number(ptsForfeit);
-          sB.pf += scoreB;
-          sB.pa += scoreA;
-
-          sA.wins++;
-          sA.pts += Number(ptsWin);
-          sA.pf += scoreA;
-          sA.pa += scoreB;
-        } else {
-          const scA = Number(m.scoreA);
-          const scB = Number(m.scoreB);
-          sA.pf += scA;
-          sA.pa += scB;
-          sB.pf += scB;
-          sB.pa += scA;
-
-          if (scA > scB) {
-            sA.wins++;
-            sA.pts += Number(ptsWin);
-            sB.losses++;
-            sB.pts += Number(ptsLoss);
-          } else if (scB > scA) {
-            sB.wins++;
-            sB.pts += Number(ptsWin);
-            sA.losses++;
-            sA.pts += Number(ptsLoss);
-          } else {
-            // Égalité rare au basket (si prolongations non saisies)
-            sA.pts += Number(ptsLoss);
-            sB.pts += Number(ptsLoss);
-          }
-        }
-      });
-
-      Object.values(statsMap).forEach(st => {
-        st.diff = st.pf - st.pa;
-      });
-
-      // Tri initial par points décroissants
-      const list = Object.values(statsMap);
-      list.sort((a, b) => b.pts - a.pts);
-
-      // Résolution des groupes à égalité de points via goal-average particulier
-      const finalSorted = [];
-      let i = 0;
-      while (i < list.length) {
-        let j = i + 1;
-        while (j < list.length && list[j].pts === list[i].pts) {
-          j++;
-        }
-        const tiedGroup = list.slice(i, j);
-        if (tiedGroup.length === 1) {
-          finalSorted.push(tiedGroup[0]);
-        } else {
-          // Calculer mini-championnat entre les équipes à égalité
-          const tiedIds = new Set(tiedGroup.map(x => x.team.id));
-          const h2h = {};
-          tiedGroup.forEach(x => {
-            h2h[x.team.id] = { pts: 0, pf: 0, pa: 0, diff: 0 };
-          });
-
-          matches.forEach(m => {
-            if (tiedIds.has(m.teamAId) && tiedIds.has(m.teamBId)) {
-              if (m.forfeit === "A") {
-                const scB = m.scoreB !== "" ? Number(m.scoreB) : 20;
-                const scA = m.scoreA !== "" ? Number(m.scoreA) : 0;
-                h2h[m.teamAId].pts += Number(ptsForfeit);
-                h2h[m.teamAId].pf += scA;
-                h2h[m.teamAId].pa += scB;
-                h2h[m.teamBId].pts += Number(ptsWin);
-                h2h[m.teamBId].pf += scB;
-                h2h[m.teamBId].pa += scA;
-              } else if (m.forfeit === "B") {
-                const scA = m.scoreA !== "" ? Number(m.scoreA) : 20;
-                const scB = m.scoreB !== "" ? Number(m.scoreB) : 0;
-                h2h[m.teamBId].pts += Number(ptsForfeit);
-                h2h[m.teamBId].pf += scB;
-                h2h[m.teamBId].pa += scA;
-                h2h[m.teamAId].pts += Number(ptsWin);
-                h2h[m.teamAId].pf += scA;
-                h2h[m.teamAId].pa += scB;
-              } else {
-                const scA = Number(m.scoreA);
-                const scB = Number(m.scoreB);
-                h2h[m.teamAId].pf += scA;
-                h2h[m.teamAId].pa += scB;
-                h2h[m.teamBId].pf += scB;
-                h2h[m.teamBId].pa += scA;
-                if (scA > scB) {
-                  h2h[m.teamAId].pts += Number(ptsWin);
-                  h2h[m.teamBId].pts += Number(ptsLoss);
-                } else if (scB > scA) {
-                  h2h[m.teamBId].pts += Number(ptsWin);
-                  h2h[m.teamAId].pts += Number(ptsLoss);
-                }
-              }
-            }
-          });
-
-          Object.values(h2h).forEach(v => v.diff = v.pf - v.pa);
-
-          tiedGroup.sort((a, b) => {
-            const ha = h2h[a.team.id];
-            const hb = h2h[b.team.id];
-            // 1. Points particulier
-            if (hb.pts !== ha.pts) return hb.pts - ha.pts;
-            // 2. Goal-average particulier (diff)
-            if (hb.diff !== ha.diff) return hb.diff - ha.diff;
-            // 3. Points marqués en particulier
-            if (hb.pf !== ha.pf) return hb.pf - ha.pf;
-            // 4. Goal-average général
-            if (b.diff !== a.diff) return b.diff - a.diff;
-            // 5. Points marqués général
-            return b.pf - a.pf;
-          });
-
-          finalSorted.push(...tiedGroup);
-        }
-        i = j;
-      }
-
-      return finalSorted.map((item, idx) => ({
-        ...item,
-        rank: idx + 1,
-        poolIndex
-      }));
-    }
-
-    /*************************************************************************
-     * 5. PHASES FINALES & MATCHS DE CLASSEMENT INTÉGRAL
-     *    - Seuls les 2 premiers de chaque poule jouent le Tableau Principal (Place 1)
-     *    - Toutes les équipes (1 à N) obtiennent un classement final exact
-     *************************************************************************/
-    function buildKnockoutStructure(targetState) {
-      const numPools = targetState.config.numPools;
-      const numTeams = targetState.config.numTeams;
-      const venues = targetState.config.venues || ["Salle Beauséjour", "Salle ND Bourgenay"];
-      const salleBeausejour = venues.find(v => v.toLowerCase().includes("beaus")) || venues[0] || "Salle Beauséjour";
-      const salleBourgenay = venues.find(v => v.toLowerCase().includes("bourgenay")) || venues[1] || salleBeausejour;
-
-      // Cas 2 poules (ex: 2 poules de 5 = 10 équipes)
-      // Jour 2 :
-      // - Places 1 à 4 dans la Salle ND Bourgenay (Finale à 11h15, sans chevauchement de créneau)
-      // - Places 5 à 10 dans la Salle Beauséjour (incluant le match 9e/10e place entre 5e Poule A et 5e Poule B)
-      if (numPools === 2) {
-        const matches = [
-          // --- TABLEAU PRINCIPAL (PLACES 1 à 4) -> SALLE ND BOURGENAY ---
-          {
-            id: "ko_sf1", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 1",
-            sourceA: { type: "POOL_POS", pool: 0, rank: 1, text: "1er Poule A" },
-            sourceB: { type: "POOL_POS", pool: 1, rank: 2, text: "2e Poule B" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBourgenay, time: "Jour 2 - 08h45", refereeTeamId: ""
-          },
-          {
-            id: "ko_sf2", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 2",
-            sourceA: { type: "POOL_POS", pool: 1, rank: 1, text: "1er Poule B" },
-            sourceB: { type: "POOL_POS", pool: 0, rank: 2, text: "2e Poule A" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBourgenay, time: "Jour 2 - 09h35", refereeTeamId: ""
-          },
-          {
-            id: "ko_p3", bracket: "TOP", stage: "Petite Finale", label: "Petite Finale (3e / 4e)",
-            sourceA: { type: "LOSER", matchId: "ko_sf1", text: "Perdant DF 1" },
-            sourceB: { type: "LOSER", matchId: "ko_sf2", text: "Perdant DF 2" },
-            rankWin: 3, rankLoss: 4,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBourgenay, time: "Jour 2 - 10h25", refereeTeamId: ""
-          },
-          {
-            id: "ko_p1", bracket: "TOP", stage: "Finale Nationale", label: "GRANDE FINALE (1er / 2e)",
-            sourceA: { type: "WINNER", matchId: "ko_sf1", text: "Vainqueur DF 1" },
-            sourceB: { type: "WINNER", matchId: "ko_sf2", text: "Vainqueur DF 2" },
-            rankWin: 1, rankLoss: 2,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBourgenay, time: "Jour 2 - 11h30", refereeTeamId: ""
-          },
-
-          // --- TABLEAU DE CLASSEMENT (PLACES 5 à 10) -> SALLE BEAUSÉJOUR ---
-          {
-            id: "ko_b_sf1", bracket: "BOTTOM", stage: "1/2 Classement (5-8)", label: "1/2 Classement 1 (5-8)",
-            sourceA: { type: "POOL_POS", pool: 0, rank: 3, text: "3e Poule A" },
-            sourceB: { type: "POOL_POS", pool: 1, rank: 4, text: "4e Poule B" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 08h30", refereeTeamId: ""
-          },
-          {
-            id: "ko_b_sf2", bracket: "BOTTOM", stage: "1/2 Classement (5-8)", label: "1/2 Classement 2 (5-8)",
-            sourceA: { type: "POOL_POS", pool: 1, rank: 3, text: "3e Poule B" },
-            sourceB: { type: "POOL_POS", pool: 0, rank: 4, text: "4e Poule A" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 09h15", refereeTeamId: ""
-          },
-          {
-            id: "ko_p7", bracket: "BOTTOM", stage: "Match de classement", label: "Match 7e / 8e place",
-            sourceA: { type: "LOSER", matchId: "ko_b_sf1", text: "Perdant 1/2 Cl. 1" },
-            sourceB: { type: "LOSER", matchId: "ko_b_sf2", text: "Perdant 1/2 Cl. 2" },
-            rankWin: 7, rankLoss: 8,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 10h00", refereeTeamId: ""
-          },
-          {
-            id: "ko_p5", bracket: "BOTTOM", stage: "Match de classement", label: "Match 5e / 6e place",
-            sourceA: { type: "WINNER", matchId: "ko_b_sf1", text: "Vainqueur 1/2 Cl. 1" },
-            sourceB: { type: "WINNER", matchId: "ko_b_sf2", text: "Vainqueur 1/2 Cl. 2" },
-            rankWin: 5, rankLoss: 6,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 10h45", refereeTeamId: ""
-          }
-        ];
-
-        // Match direct 9e / 10e place entre les 2 cinquièmes de poule (Salle Beauséjour)
-        if (numTeams >= 9) {
-          matches.push({
-            id: "ko_p9", bracket: "RANK_9_10", stage: "Match de classement (9-10)", label: "Match 9e / 10e place",
-            sourceA: { type: "POOL_POS", pool: 0, rank: 5, text: "5e Poule A" },
-            sourceB: { type: "POOL_POS", pool: 1, rank: 5, text: "5e Poule B" },
-            rankWin: 9, rankLoss: 10,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 11h30", refereeTeamId: ""
-          });
-        }
-        return matches;
-      }
-
-      // Cas 3 poules (ex: 3 poules de 4 = 12 équipes)
-      if (numPools === 3) {
-        return [
-          {
-            id: "ko_qf1", bracket: "TOP", stage: "1/4 Finale (Barrage)", label: "1/4 Finale 1",
-            sourceA: { type: "SEED_1ST", index: 2, text: "3e meilleur 1er" },
-            sourceB: { type: "SEED_2ND", index: 2, text: "3e meilleur 2e" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 08h30", refereeTeamId: ""
-          },
-          {
-            id: "ko_qf2", bracket: "TOP", stage: "1/4 Finale (Barrage)", label: "1/4 Finale 2",
-            sourceA: { type: "SEED_2ND", index: 0, text: "Meilleur 2e" },
-            sourceB: { type: "SEED_2ND", index: 1, text: "2e meilleur 2e" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 08h30", refereeTeamId: ""
-          },
-          {
-            id: "ko_sf1", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 1",
-            sourceA: { type: "SEED_1ST", index: 0, text: "Meilleur 1er" },
-            sourceB: { type: "WINNER", matchId: "ko_qf2", text: "Vainqueur 1/4 F2" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 09h45", refereeTeamId: ""
-          },
-          {
-            id: "ko_sf2", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 2",
-            sourceA: { type: "SEED_1ST", index: 1, text: "2e meilleur 1er" },
-            sourceB: { type: "WINNER", matchId: "ko_qf1", text: "Vainqueur 1/4 F1" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 09h45", refereeTeamId: ""
-          },
-          {
-            id: "ko_p5", bracket: "TOP", stage: "Match de classement", label: "Match 5e / 6e place",
-            sourceA: { type: "LOSER", matchId: "ko_qf1", text: "Perdant 1/4 F1" },
-            sourceB: { type: "LOSER", matchId: "ko_qf2", text: "Perdant 1/4 F2" },
-            rankWin: 5, rankLoss: 6,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 10h30", refereeTeamId: ""
-          },
-          {
-            id: "ko_p3", bracket: "TOP", stage: "Petite Finale", label: "Petite Finale (3e / 4e)",
-            sourceA: { type: "LOSER", matchId: "ko_sf1", text: "Perdant DF 1" },
-            sourceB: { type: "LOSER", matchId: "ko_sf2", text: "Perdant DF 2" },
-            rankWin: 3, rankLoss: 4,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 11h15", refereeTeamId: ""
-          },
-          {
-            id: "ko_p1", bracket: "TOP", stage: "Finale Nationale", label: "GRANDE FINALE (1er / 2e)",
-            sourceA: { type: "WINNER", matchId: "ko_sf1", text: "Vainqueur DF 1" },
-            sourceB: { type: "WINNER", matchId: "ko_sf2", text: "Vainqueur DF 2" },
-            rankWin: 1, rankLoss: 2,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 11h15", refereeTeamId: ""
-          },
-          {
-            id: "ko_b_qf1", bracket: "BOTTOM", stage: "1/4 Classement (7-12)", label: "Barrage Classement 1",
-            sourceA: { type: "SEED_3RD", index: 2, text: "3e meilleur 3e" },
-            sourceB: { type: "SEED_4TH", index: 2, text: "3e meilleur 4e" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 09h05", refereeTeamId: ""
-          },
-          {
-            id: "ko_b_qf2", bracket: "BOTTOM", stage: "1/4 Classement (7-12)", label: "Barrage Classement 2",
-            sourceA: { type: "SEED_4TH", index: 0, text: "Meilleur 4e" },
-            sourceB: { type: "SEED_4TH", index: 1, text: "2e meilleur 4e" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 09h05", refereeTeamId: ""
-          },
-          {
-            id: "ko_b_sf1", bracket: "BOTTOM", stage: "1/2 Classement (7-10)", label: "Demi-Finale Classement 1",
-            sourceA: { type: "SEED_3RD", index: 0, text: "Meilleur 3e" },
-            sourceB: { type: "WINNER", matchId: "ko_b_qf2", text: "Vainqueur Barr. 2" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 10h20", refereeTeamId: ""
-          },
-          {
-            id: "ko_b_sf2", bracket: "BOTTOM", stage: "1/2 Classement (7-10)", label: "Demi-Finale Classement 2",
-            sourceA: { type: "SEED_3RD", index: 1, text: "2e meilleur 3e" },
-            sourceB: { type: "WINNER", matchId: "ko_b_qf1", text: "Vainqueur Barr. 1" },
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 10h20", refereeTeamId: ""
-          },
-          {
-            id: "ko_p11", bracket: "BOTTOM", stage: "Match de classement", label: "Match 11e / 12e place",
-            sourceA: { type: "LOSER", matchId: "ko_b_qf1", text: "Perdant Barr. 1" },
-            sourceB: { type: "LOSER", matchId: "ko_b_qf2", text: "Perdant Barr. 2" },
-            rankWin: 11, rankLoss: 12,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 10h45", refereeTeamId: ""
-          },
-          {
-            id: "ko_p9", bracket: "BOTTOM", stage: "Match de classement", label: "Match 9e / 10e place",
-            sourceA: { type: "LOSER", matchId: "ko_b_sf1", text: "Perdant DFC 1" },
-            sourceB: { type: "LOSER", matchId: "ko_b_sf2", text: "Perdant DFC 2" },
-            rankWin: 9, rankLoss: 10,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 10h50", refereeTeamId: ""
-          },
-          {
-            id: "ko_p7", bracket: "BOTTOM", stage: "Match de classement", label: "Match 7e / 8e place",
-            sourceA: { type: "WINNER", matchId: "ko_b_sf1", text: "Vainqueur DFC 1" },
-            sourceB: { type: "WINNER", matchId: "ko_b_sf2", text: "Vainqueur DFC 2" },
-            rankWin: 7, rankLoss: 8,
-            scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 10h50", refereeTeamId: ""
-          }
-        ];
-      }
-
-      // Cas 4 poules
-      return [
-        { id: "ko_qf1", bracket: "TOP", stage: "1/4 Finale", label: "1/4 Finale 1", sourceA: { type: "POOL_POS", pool: 0, rank: 1, text: "1er Poule A" }, sourceB: { type: "POOL_POS", pool: 1, rank: 2, text: "2e Poule B" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 08h30", refereeTeamId: "" },
-        { id: "ko_qf2", bracket: "TOP", stage: "1/4 Finale", label: "1/4 Finale 2", sourceA: { type: "POOL_POS", pool: 2, rank: 1, text: "1er Poule C" }, sourceB: { type: "POOL_POS", pool: 3, rank: 2, text: "2e Poule D" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 08h30", refereeTeamId: "" },
-        { id: "ko_qf3", bracket: "TOP", stage: "1/4 Finale", label: "1/4 Finale 3", sourceA: { type: "POOL_POS", pool: 1, rank: 1, text: "1er Poule B" }, sourceB: { type: "POOL_POS", pool: 0, rank: 2, text: "2e Poule A" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 09h10", refereeTeamId: "" },
-        { id: "ko_qf4", bracket: "TOP", stage: "1/4 Finale", label: "1/4 Finale 4", sourceA: { type: "POOL_POS", pool: 3, rank: 1, text: "1er Poule D" }, sourceB: { type: "POOL_POS", pool: 2, rank: 2, text: "2e Poule C" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 09h10", refereeTeamId: "" },
-        { id: "ko_sf1", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 1", sourceA: { type: "WINNER", matchId: "ko_qf1", text: "Vainqueur QF1" }, sourceB: { type: "WINNER", matchId: "ko_qf2", text: "Vainqueur QF2" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 09h50", refereeTeamId: "" },
-        { id: "ko_sf2", bracket: "TOP", stage: "1/2 Finale", label: "Demi-Finale 2", sourceA: { type: "WINNER", matchId: "ko_qf3", text: "Vainqueur QF3" }, sourceB: { type: "WINNER", matchId: "ko_qf4", text: "Vainqueur QF4" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 09h50", refereeTeamId: "" },
-        { id: "ko_lsf1", bracket: "TOP", stage: "1/2 Classement (5-8)", label: "Classement 5-8 (1)", sourceA: { type: "LOSER", matchId: "ko_qf1", text: "Perdant QF1" }, sourceB: { type: "LOSER", matchId: "ko_qf2", text: "Perdant QF2" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 10h30", refereeTeamId: "" },
-        { id: "ko_lsf2", bracket: "TOP", stage: "1/2 Classement (5-8)", label: "Classement 5-8 (2)", sourceA: { type: "LOSER", matchId: "ko_qf3", text: "Perdant QF3" }, sourceB: { type: "LOSER", matchId: "ko_qf4", text: "Perdant QF4" }, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 10h30", refereeTeamId: "" },
-        { id: "ko_p7", bracket: "TOP", stage: "Match de classement", label: "Match 7e / 8e place", sourceA: { type: "LOSER", matchId: "ko_lsf1", text: "Perdant C5-8 (1)" }, sourceB: { type: "LOSER", matchId: "ko_lsf2", text: "Perdant C5-8 (2)" }, rankWin: 7, rankLoss: 8, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 11h00", refereeTeamId: "" },
-        { id: "ko_p5", bracket: "TOP", stage: "Match de classement", label: "Match 5e / 6e place", sourceA: { type: "WINNER", matchId: "ko_lsf1", text: "Vainqueur C5-8 (1)" }, sourceB: { type: "WINNER", matchId: "ko_lsf2", text: "Vainqueur C5-8 (2)" }, rankWin: 5, rankLoss: 6, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 11h00", refereeTeamId: "" },
-        { id: "ko_p3", bracket: "TOP", stage: "Petite Finale", label: "Petite Finale (3e / 4e)", sourceA: { type: "LOSER", matchId: "ko_sf1", text: "Perdant DF 1" }, sourceB: { type: "LOSER", matchId: "ko_sf2", text: "Perdant DF 2" }, rankWin: 3, rankLoss: 4, scoreA: "", scoreB: "", forfeit: "NONE", venue: v2, time: "Jour 2 - 11h15", refereeTeamId: "" },
-        { id: "ko_p1", bracket: "TOP", stage: "Finale Nationale", label: "GRANDE FINALE (1er / 2e)", sourceA: { type: "WINNER", matchId: "ko_sf1", text: "Vainqueur DF 1" }, sourceB: { type: "WINNER", matchId: "ko_sf2", text: "Vainqueur DF 2" }, rankWin: 1, rankLoss: 2, scoreA: "", scoreB: "", forfeit: "NONE", venue: v1, time: "Jour 2 - 11h15", refereeTeamId: "" }
-      ];
-    }
-
-    /**
-     * Résout dynamiquement les équipes qualifiées pour chaque match de phase finale
-     * ainsi que le vainqueur/perdant et l'arbitre attribué.
-     */
-    function resolveKnockoutMatches() {
-      const poolStandings = [];
-      const poolCompleted = [];
-      for (let p = 0; p < state.config.numPools; p++) {
-        poolStandings.push(computePoolStandings(p));
-        const pMatches = state.poolMatches.filter(m => m.poolIndex === p);
-        poolCompleted.push(pMatches.length > 0 && pMatches.every(isMatchPlayed));
-      }
-      const allPoolsCompleted = poolCompleted.length > 0 && poolCompleted.every(Boolean);
-
-      // Classement inter-poules des 1ers, 2es, 3es, 4es (par pts, diff, pf)
-      const compareInterPool = (a, b) => {
-        if (b.pts !== a.pts) return b.pts - a.pts;
-        if (b.diff !== a.diff) return b.diff - a.diff;
-        return b.pf - a.pf;
-      };
-
-      const seeds1st = poolStandings.map(s => s[0]).filter(Boolean).sort(compareInterPool);
-      const seeds2nd = poolStandings.map(s => s[1]).filter(Boolean).sort(compareInterPool);
-      const seeds3rd = poolStandings.map(s => s[2]).filter(Boolean).sort(compareInterPool);
-      const seeds4th = poolStandings.map(s => s[3]).filter(Boolean).sort(compareInterPool);
-
-      const resolvedMap = {};
-
-      const resolveSource = (src) => {
-        if (!src) return { teamId: null, placeholder: "À déterminer" };
-        if (src.type === "POOL_POS") {
-          // Ne bascule l'équipe que lorsque tous les matchs de sa poule ont été joués
-          if (!poolCompleted[src.pool]) {
-            return { teamId: null, placeholder: src.text };
-          }
-          const row = poolStandings[src.pool]?.[src.rank - 1];
-          return { teamId: row ? row.team.id : null, placeholder: src.text };
-        }
-        if (src.type === "SEED_1ST") {
-          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
-          const row = seeds1st[src.index];
-          return { teamId: row ? row.team.id : null, placeholder: src.text };
-        }
-        if (src.type === "SEED_2ND") {
-          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
-          const row = seeds2nd[src.index];
-          return { teamId: row ? row.team.id : null, placeholder: src.text };
-        }
-        if (src.type === "SEED_3RD") {
-          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
-          const row = seeds3rd[src.index];
-          return { teamId: row ? row.team.id : null, placeholder: src.text };
-        }
-        if (src.type === "SEED_4TH") {
-          if (!allPoolsCompleted) return { teamId: null, placeholder: src.text };
-          const row = seeds4th[src.index];
-          return { teamId: row ? row.team.id : null, placeholder: src.text };
-        }
-        if (src.type === "WINNER") {
-          const prev = resolvedMap[src.matchId];
-          return { teamId: prev?.winnerId || null, placeholder: src.text };
-        }
-        if (src.type === "LOSER") {
-          const prev = resolvedMap[src.matchId];
-          return { teamId: prev?.loserId || null, placeholder: src.text };
-        }
-        return { teamId: null, placeholder: src.text || "À déterminer" };
-      };
-
-      // Plusieurs passes pour résoudre les dépendances en chaîne
-      const resolvedList = state.knockoutMatches.map(m => {
-        const resA = resolveSource(m.sourceA);
-        const resB = resolveSource(m.sourceB);
-        let winnerId = null;
-        let loserId = null;
-
-        if (resA.teamId && resB.teamId && isMatchPlayed(m)) {
-          if (m.forfeit === "A") {
-            winnerId = resB.teamId;
-            loserId = resA.teamId;
-          } else if (m.forfeit === "B") {
-            winnerId = resA.teamId;
-            loserId = resB.teamId;
-          } else {
-            const scA = Number(m.scoreA);
-            const scB = Number(m.scoreB);
-            if (scA > scB) {
-              winnerId = resA.teamId;
-              loserId = resB.teamId;
-            } else if (scB > scA) {
-              winnerId = resB.teamId;
-              loserId = resA.teamId;
-            }
-          }
-        }
-
-        const item = {
-          ...m,
-          teamAId: resA.teamId,
-          placeholderA: resA.placeholder,
-          teamBId: resB.teamId,
-          placeholderB: resB.placeholder,
-          winnerId,
-          loserId
-        };
-        resolvedMap[m.id] = item;
-        return item;
-      });
-
-      return resolvedList;
-    }
-
-    function autoAssignKnockoutReferees() {
-      const resolved = resolveKnockoutMatches();
-      // Compter tous les arbitrages existants (poules + finales)
-      const refCounts = {};
-      state.teams.forEach(t => refCounts[t.id] = 0);
-      state.poolMatches.forEach(m => {
-        if (m.refereeTeamId && refCounts[m.refereeTeamId] !== undefined) {
-          refCounts[m.refereeTeamId]++;
-        }
-      });
-
-      // Grouper les matchs KO par horaire pour éviter qu'une équipe arbitre pendant qu'elle joue
-      const busyByTime = {};
-      resolved.forEach(m => {
-        const key = (m.time || "").trim().toLowerCase();
-        if (!busyByTime[key]) busyByTime[key] = new Set();
-        if (m.teamAId) busyByTime[key].add(m.teamAId);
-        if (m.teamBId) busyByTime[key].add(m.teamBId);
-      });
-
-      resolved.forEach((rm, idx) => {
-        const key = (rm.time || "").trim().toLowerCase();
-        const busy = busyByTime[key] || new Set();
-        let candidates = state.teams.filter(t => t.id !== rm.teamAId && t.id !== rm.teamBId && !busy.has(t.id));
-        if (candidates.length === 0) {
-          candidates = state.teams.filter(t => t.id !== rm.teamAId && t.id !== rm.teamBId);
-        }
-        candidates.sort((a, b) => (refCounts[a.id] || 0) - (refCounts[b.id] || 0));
-        if (candidates.length > 0) {
-          state.knockoutMatches[idx].refereeTeamId = candidates[0].id;
-          refCounts[candidates[0].id]++;
-          busy.add(candidates[0].id);
-        }
-      });
-
-      saveState();
-      renderApp();
-      showToast("Arbitres des phases finales répartis équitablement !", "success");
-    }
-
-    function computeFinalTournamentRanking() {
-      const resolved = resolveKnockoutMatches();
-      const ranking = [];
-      const placedIds = new Set();
-
-      resolved.forEach(m => {
-        if (m.rankWin && m.winnerId) {
-          ranking.push({ rank: m.rankWin, teamId: m.winnerId, confirmed: true });
-          placedIds.add(m.winnerId);
-        }
-        if (m.rankLoss && m.loserId) {
-          ranking.push({ rank: m.rankLoss, teamId: m.loserId, confirmed: true });
-          placedIds.add(m.loserId);
-        }
-      });
-
-      ranking.sort((a, b) => a.rank - b.rank);
-      return { ranking, placedIds };
-    }
-
-    /*************************************************************************
-     * 6. SYNCHRONISATION GOOGLE SHEETS (APPS SCRIPT) & LOCALSTORAGE
-     *************************************************************************/
-    function setSyncStatus(status, label) {
-      const dot = document.getElementById("sync-dot");
-      const text = document.getElementById("sync-text");
-      if (!dot || !text) return;
-
-      text.textContent = label;
-      dot.className = "w-2 h-2 rounded-full ";
-      if (status === "syncing") {
-        dot.className += "bg-ugsel-gold animate-ping";
-      } else if (status === "ok") {
-        dot.className += "bg-emerald-400";
-      } else if (status === "error") {
-        dot.className += "bg-red-400";
-      }
-    }
-
-    async function fetchFromGoogleSheets(manual = false) {
-      const refreshIcon = document.getElementById("refresh-icon");
-      if (refreshIcon) refreshIcon.classList.add("animate-spin");
-      setSyncStatus("syncing", "Chargement...");
-
-      // Charger d'abord le cache local pour affichage instantané
-      const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (cached && !state) {
-        try {
-          state = JSON.parse(cached);
-          applyBranding();
-          renderApp();
-        } catch (e) {}
-      }
-
-      const url = (state?.config?.scriptUrl || DEFAULT_APPS_SCRIPT_URL).trim();
-      try {
-        const res = await fetch(url, { method: "GET", cache: "no-store" });
-        const data = await res.json();
-
-        if (data && data.initialized) {
-          state = data;
-          if (!state.config.scriptUrl) state.config.scriptUrl = url;
-          if (!state.config.day1Label) state.config.day1Label = "Jour 1";
-          if (!state.config.day2Label) state.config.day2Label = "Jour 2";
-          // Garantir que le match 9e/10e place existe si le tournoi comporte 2 poules de 5 (10 équipes)
-          if (state.config.numPools === 2 && state.config.numTeams >= 9 && !state.knockoutMatches.some(m => m.id === "ko_p9")) {
-            const venues = state.config.venues || ["Salle Beauséjour", "Salle ND Bourgenay"];
-            const salleBeausejour = venues.find(v => v.toLowerCase().includes("beaus")) || venues[0] || "Salle Beauséjour";
-            state.knockoutMatches.push({
-              id: "ko_p9", bracket: "RANK_9_10", stage: "Match de classement (9-10)", label: "Match 9e / 10e place",
-              sourceA: { type: "POOL_POS", pool: 0, rank: 5, text: "5e Poule A" },
-              sourceB: { type: "POOL_POS", pool: 1, rank: 5, text: "5e Poule B" },
-              rankWin: 9, rankLoss: 10,
-              scoreA: "", scoreB: "", forfeit: "NONE", venue: salleBeausejour, time: "Jour 2 - 11h30", refereeTeamId: ""
-            });
-          }
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
-          setSyncStatus("ok", "Synchronisé Google Sheets");
-          document.getElementById("footer-last-sync").textContent =
-            "Dernière synchro : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-          if (manual) showToast("Données actualisées depuis Google Sheets.", "success");
-        } else {
-          // Première utilisation : Google Sheet vierge -> initialiser avec les données UGSEL 2027
-          if (!state) state = createDefaultState();
-          await pushToGoogleSheets();
-        }
-      } catch (err) {
-        console.warn("Erreur lecture Google Sheets, fallback local utilisé :", err);
-        if (!state) state = createDefaultState();
-        setSyncStatus("error", "Mode hors-ligne / Cache");
-        if (manual) showToast("Impossible de joindre Google Sheets (cache local affiché).", "error");
-      } finally {
-        if (refreshIcon) refreshIcon.classList.remove("animate-spin");
-        applyBranding();
-        renderApp();
-      }
-    }
-
-    function saveState() {
-      state.updatedAt = new Date().toISOString();
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
-
-      clearTimeout(syncTimeout);
-      setSyncStatus("syncing", "Sauvegarde...");
-      syncTimeout = setTimeout(() => {
-        pushToGoogleSheets();
-      }, 600);
-    }
-
-    async function pushToGoogleSheets() {
-      const url = (state?.config?.scriptUrl || DEFAULT_APPS_SCRIPT_URL).trim();
-      if (!url) return;
-      setSyncStatus("syncing", "Sauvegarde Sheets...");
-      try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "text/plain;charset=utf-8"
-          },
-          body: JSON.stringify(state)
-        });
-        const result = await res.json();
-        if (result && result.status === "success") {
-          setSyncStatus("ok", "Sauvegardé Sheets ✓");
-          document.getElementById("footer-last-sync").textContent =
-            "Sauvegardé à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-        } else {
-          throw new Error(result?.message || "Erreur serveur");
-        }
-      } catch (err) {
-        console.error("Erreur sauvegarde Google Sheets :", err);
-        setSyncStatus("error", "Erreur synchro Sheets");
-        showToast("Erreur lors de la sauvegarde sur Google Sheets.", "error");
-      }
-    }
-
-    /*************************************************************************
-     * 7. UTILITAIRES UI (TOASTS, MODALES, AUTH ADMIN)
-     *************************************************************************/
     function showToast(message, type = "info") {
       const container = document.getElementById("toast-container");
-      const toast = document.createElement("div");
+      if (!container) return;
       const colors = {
-        success: "bg-emerald-600 text-white border-emerald-400",
-        error: "bg-red-600 text-white border-red-400",
+        success: "bg-emerald-600 text-white border-emerald-700",
+        error: "bg-red-600 text-white border-red-700",
         info: "bg-ugsel-navy text-white border-ugsel-azure"
       };
-      toast.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-sm font-semibold animate-fade-in ${colors[type] || colors.info}`;
-      toast.innerHTML = `
-        <span class="flex-1">${escapeHtml(message)}</span>
-        <button onclick="this.parentElement.remove()" class="opacity-75 hover:opacity-100">✕</button>
-      `;
-      container.appendChild(toast);
+      const el = document.createElement("div");
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-bold animate-fade-in ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
       setTimeout(() => {
-        if (toast.parentElement) toast.remove();
-      }, 3800);
+        el.style.opacity = "0";
+        el.style.transition = "opacity 0.25s";
+        setTimeout(() => el.remove(), 250);
+      }, 3600);
     }
 
     function openConfirmModal(title, text, onConfirm) {
@@ -1464,20 +682,733 @@
       cancelBtn.onclick = cleanup;
     }
 
+    /*************************************************************************
+     * 4. SYNCHRONISATION GOOGLE SHEETS & STOCKAGE LOCAL
+     *************************************************************************/
+    function setSyncStatus(status, label) {
+      const dot = document.getElementById("sync-dot");
+      const text = document.getElementById("sync-text");
+      if (!dot || !text) return;
+
+      dot.className = "w-2 h-2 rounded-full " + (
+        status === "syncing" ? "bg-amber-400 animate-ping" :
+        status === "error" ? "bg-red-400" :
+        "bg-emerald-400"
+      );
+      text.textContent = label;
+    }
+
+    function saveState() {
+      state.updatedAt = new Date().toISOString();
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {}
+
+      clearTimeout(syncTimeout);
+      setSyncStatus("syncing", "Enregistrement...");
+      syncTimeout = setTimeout(() => {
+        pushToGoogleSheets();
+      }, 600);
+    }
+
+    async function pushToGoogleSheets() {
+      const url = state?.config?.scriptUrl || DEFAULT_APPS_SCRIPT_URL;
+      if (!url) return;
+      try {
+        await fetch(url, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(state)
+        });
+        setSyncStatus("ok", "Synchronisé");
+        const footerSync = document.getElementById("footer-last-sync");
+        if (footerSync) {
+          footerSync.textContent = `Dernière synchro : ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+        }
+      } catch (err) {
+        setSyncStatus("error", "Mode hors-ligne");
+      }
+    }
+
+    async function fetchFromGoogleSheets(notify = false) {
+      const icon = document.getElementById("refresh-icon");
+      if (icon) icon.classList.add("animate-spin");
+      setSyncStatus("syncing", "Actualisation...");
+
+      // Charger le cache local d'abord pour un affichage immédiat
+      try {
+        const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.initialized) {
+            state = migrateStateIfNeeded(parsed);
+          }
+        }
+      } catch (e) {}
+
+      const url = state?.config?.scriptUrl || DEFAULT_APPS_SCRIPT_URL;
+      try {
+        const res = await fetch(`${url}?t=${Date.now()}`);
+        const remote = await res.json();
+        if (remote && remote.initialized && Array.isArray(remote.teams)) {
+          state = migrateStateIfNeeded(remote);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+          } catch (e) {}
+          setSyncStatus("ok", "Synchronisé");
+          if (notify) showToast("Données actualisées depuis Google Sheets.", "success");
+        } else {
+          // Si le Google Sheet est encore vierge, on pousse l'état initial
+          await pushToGoogleSheets();
+          setSyncStatus("ok", "Initialisé");
+        }
+      } catch (err) {
+        setSyncStatus("error", "Local / Hors-ligne");
+        if (notify) showToast("Impossible de joindre Google Sheets (cache local affiché).", "error");
+      } finally {
+        if (icon) icon.classList.remove("animate-spin");
+        applyBranding();
+        renderApp();
+      }
+    }
+
+    function migrateStateIfNeeded(loaded) {
+      if (!loaded.config.day1Label) loaded.config.day1Label = "Jour 1";
+      if (!loaded.config.day2Label) loaded.config.day2Label = "Jour 2";
+      if (!loaded.config.venues || !loaded.config.venues.length) {
+        loaded.config.venues = ["Salle Beauséjour", "Salle ND Bourgenay"];
+      }
+      loaded.teams.forEach(t => {
+        if (t.logoDataUrl === undefined) t.logoDataUrl = "";
+      });
+      // S'assurer que le match 9e/10e place existe si 10 équipes / 2 poules
+      if (loaded.config.numTeams === 10 && loaded.config.numPools === 2) {
+        const hasP9 = (loaded.knockoutMatches || []).some(m => m.id === "ko_p9");
+        if (!hasP9) {
+          loaded.knockoutMatches.push({
+            id: "ko_p9",
+            bracket: "BOTTOM",
+            stage: "Classement 9-10",
+            label: "Match 9e / 10e place",
+            sourceA: { type: "POOL_RANK", poolIndex: 0, rank: 5 },
+            sourceB: { type: "POOL_RANK", poolIndex: 1, rank: 5 },
+            placeholderA: "5e Poule A",
+            placeholderB: "5e Poule B",
+            venue: loaded.config.venues[0] || "Salle Beauséjour",
+            time: "Jour 2 - 11h30",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          });
+        }
+      }
+      return loaded;
+    }
+
+    /*************************************************************************
+     * 5. GÉNÉRATION DES MATCHS DE POULE, ARBITRAGE & ANTI-CONFLIT
+     *************************************************************************/
+    function minutesToHHMM(totalMinutes) {
+      const h = Math.floor(totalMinutes / 60);
+      const m = totalMinutes % 60;
+      return `${String(h).padStart(2, "0")}h${String(m).padStart(2, "0")}`;
+    }
+
+    function generateBalancedPoolMatches(targetState) {
+      const { numPools, venues } = targetState.config;
+      const allMatches = [];
+
+      for (let p = 0; p < numPools; p++) {
+        const poolTeams = targetState.teams.filter(t => t.poolIndex === p);
+        const venue = venues[p % venues.length] || "Salle Beauséjour";
+        const pairs = [];
+
+        // Méthode du cercle (Round-Robin) pour enchaîner harmonieusement les rencontres
+        const list = [...poolTeams];
+        if (list.length % 2 === 1) list.push(null);
+        const rounds = list.length - 1;
+        const half = list.length / 2;
+
+        for (let r = 0; r < rounds; r++) {
+          for (let i = 0; i < half; i++) {
+            const t1 = list[i];
+            const t2 = list[list.length - 1 - i];
+            if (t1 && t2) {
+              pairs.push([t1.id, t2.id]);
+            }
+          }
+          // Rotation
+          const last = list.pop();
+          list.splice(1, 0, last);
+        }
+
+        // Horaires Jour 1 à partir de 08h30, 1 match toutes les 50 minutes
+        let startMinutes = 8 * 60 + 30;
+        pairs.forEach(([teamAId, teamBId], idx) => {
+          allMatches.push({
+            id: `pm_p${p}_${idx + 1}`,
+            poolIndex: p,
+            teamAId,
+            teamBId,
+            venue,
+            time: `Jour 1 - ${minutesToHHMM(startMinutes + idx * 50)}`,
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          });
+        });
+      }
+
+      // Répartition équitable des arbitrages au sein de chaque poule
+      const tempState = { ...targetState, poolMatches: allMatches };
+      assignPoolRefereesOnList(tempState);
+      return allMatches;
+    }
+
+    function assignPoolRefereesOnList(targetState) {
+      const { numPools } = targetState.config;
+      for (let p = 0; p < numPools; p++) {
+        const poolTeams = targetState.teams.filter(t => t.poolIndex === p);
+        const matches = targetState.poolMatches.filter(m => m.poolIndex === p);
+        const counts = {};
+        poolTeams.forEach(t => (counts[t.id] = 0));
+
+        matches.forEach(m => {
+          const candidates = poolTeams
+            .filter(t => t.id !== m.teamAId && t.id !== m.teamBId)
+            .sort((a, b) => (counts[a.id] || 0) - (counts[b.id] || 0));
+
+          if (candidates.length > 0) {
+            m.refereeTeamId = candidates[0].id;
+            counts[candidates[0].id] = (counts[candidates[0].id] || 0) + 1;
+          }
+        });
+      }
+    }
+
+    function rebalancePoolReferees() {
+      assignPoolRefereesOnList(state);
+      saveState();
+      renderApp();
+      showToast("Les équipes chargées de l'arbitrage ont été rééquilibrées.", "success");
+    }
+
+    function findScheduleConflict(ignoreMatchId, venue, time) {
+      if (!venue || !time) return null;
+      const normVenue = venue.trim().toLowerCase();
+      const normTime = time.trim().toLowerCase();
+
+      for (const pm of state.poolMatches) {
+        if (pm.id === ignoreMatchId) continue;
+        if ((pm.venue || "").trim().toLowerCase() === normVenue && (pm.time || "").trim().toLowerCase() === normTime) {
+          return {
+            venue: pm.venue,
+            time: pm.time,
+            stage: `Poule ${getPoolLetter(pm.poolIndex)}`,
+            matchLabel: `${getTeamName(pm.teamAId)} vs ${getTeamName(pm.teamBId)}`
+          };
+        }
+      }
+
+      for (const km of state.knockoutMatches) {
+        if (km.id === ignoreMatchId) continue;
+        if ((km.venue || "").trim().toLowerCase() === normVenue && (km.time || "").trim().toLowerCase() === normTime) {
+          return {
+            venue: km.venue,
+            time: km.time,
+            stage: km.stage,
+            matchLabel: km.label
+          };
+        }
+      }
+
+      return null;
+    }
+
+    /*************************************************************************
+     * 6. CALCUL DES CLASSEMENTS (POINTS, GOAL-AVERAGE PARTICULIER, GÉNÉRAL)
+     *************************************************************************/
+    function isMatchPlayed(m) {
+      if (!m) return false;
+      if (m.forfeit && m.forfeit !== "NONE") return true;
+      return m.scoreA !== "" && m.scoreB !== "" && !isNaN(Number(m.scoreA)) && !isNaN(Number(m.scoreB));
+    }
+
+    function isPoolCompleted(poolIndex) {
+      const matches = state.poolMatches.filter(m => m.poolIndex === poolIndex);
+      return matches.length > 0 && matches.every(isMatchPlayed);
+    }
+
+    function computePoolStandings(poolIndex) {
+      const { ptsWin, ptsLoss, ptsForfeit } = state.config;
+      const poolTeams = state.teams.filter(t => t.poolIndex === poolIndex);
+      const matches = state.poolMatches.filter(m => m.poolIndex === poolIndex && isMatchPlayed(m));
+
+      const stats = {};
+      poolTeams.forEach(t => {
+        stats[t.id] = {
+          teamId: t.id,
+          teamName: t.name,
+          poolIndex,
+          played: 0,
+          wins: 0,
+          losses: 0,
+          forfeits: 0,
+          points: 0,
+          pf: 0,
+          pa: 0,
+          diff: 0
+        };
+      });
+
+      matches.forEach(m => {
+        const sA = stats[m.teamAId];
+        const sB = stats[m.teamBId];
+        if (!sA || !sB) return;
+
+        const scoreA = Number(m.scoreA) || 0;
+        const scoreB = Number(m.scoreB) || 0;
+
+        sA.played++;
+        sB.played++;
+        sA.pf += scoreA;
+        sA.pa += scoreB;
+        sB.pf += scoreB;
+        sB.pa += scoreA;
+
+        if (m.forfeit === "A") {
+          sA.forfeits++;
+          sA.losses++;
+          sA.points += ptsForfeit;
+          sB.wins++;
+          sB.points += ptsWin;
+        } else if (m.forfeit === "B") {
+          sB.forfeits++;
+          sB.losses++;
+          sB.points += ptsForfeit;
+          sA.wins++;
+          sA.points += ptsWin;
+        } else if (scoreA > scoreB) {
+          sA.wins++;
+          sA.points += ptsWin;
+          sB.losses++;
+          sB.points += ptsLoss;
+        } else if (scoreB > scoreA) {
+          sB.wins++;
+          sB.points += ptsWin;
+          sA.losses++;
+          sA.points += ptsLoss;
+        } else {
+          // Égalité exceptionnelle
+          sA.points += ptsLoss;
+          sB.points += ptsLoss;
+        }
+      });
+
+      Object.values(stats).forEach(s => {
+        s.diff = s.pf - s.pa;
+      });
+
+      const list = Object.values(stats);
+
+      // Tri : 1. Points, 2. Goal-average particulier entre équipes à égalité, 3. Goal-average général, 4. Points marqués
+      list.sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+
+        // Goal-average particulier sur les confrontations directes entre les équipes ayant exactement le même nombre de points
+        const tiedIds = new Set(list.filter(x => x.points === a.points).map(x => x.teamId));
+        if (tiedIds.size > 1) {
+          let h2hPtsA = 0, h2hPtsB = 0, h2hDiffA = 0, h2hDiffB = 0;
+          matches.forEach(m => {
+            if (tiedIds.has(m.teamAId) && tiedIds.has(m.teamBId)) {
+              const scA = Number(m.scoreA) || 0;
+              const scB = Number(m.scoreB) || 0;
+              if (m.teamAId === a.teamId) {
+                h2hDiffA += (scA - scB);
+                if (m.forfeit !== "A" && (m.forfeit === "B" || scA > scB)) h2hPtsA += ptsWin;
+                else if (m.forfeit !== "A") h2hPtsA += ptsLoss;
+              }
+              if (m.teamBId === a.teamId) {
+                h2hDiffA += (scB - scA);
+                if (m.forfeit !== "B" && (m.forfeit === "A" || scB > scA)) h2hPtsA += ptsWin;
+                else if (m.forfeit !== "B") h2hPtsA += ptsLoss;
+              }
+              if (m.teamAId === b.teamId) {
+                h2hDiffB += (scA - scB);
+                if (m.forfeit !== "A" && (m.forfeit === "B" || scA > scB)) h2hPtsB += ptsWin;
+                else if (m.forfeit !== "A") h2hPtsB += ptsLoss;
+              }
+              if (m.teamBId === b.teamId) {
+                h2hDiffB += (scB - scA);
+                if (m.forfeit !== "B" && (m.forfeit === "A" || scB > scA)) h2hPtsB += ptsWin;
+                else if (m.forfeit !== "B") h2hPtsB += ptsLoss;
+              }
+            }
+          });
+          if (h2hPtsB !== h2hPtsA) return h2hPtsB - h2hPtsA;
+          if (h2hDiffB !== h2hDiffA) return h2hDiffB - h2hDiffA;
+        }
+
+        if (b.diff !== a.diff) return b.diff - a.diff;
+        return b.pf - a.pf;
+      });
+
+      return list;
+    }
+
+    /*************************************************************************
+     * 7. PHASES FINALES CROISÉES & CLASSEMENT GÉNÉRAL INTÉGRAL
+     *************************************************************************/
+    function buildKnockoutStructure(targetState) {
+      const { numPools, numTeams, venues } = targetState.config;
+      const venueBeausejour = venues[0] || "Salle Beauséjour";
+      const venueBourgenay = venues[1] || venueBeausejour;
+
+      // Configuration optimisée pour 2 poules de 5 (10 équipes)
+      if (numPools === 2) {
+        const ko = [
+          // Tableau Principal Places 1 à 4 (Salle ND Bourgenay)
+          {
+            id: "ko_sf1",
+            bracket: "TOP",
+            stage: "1/2 Finales (Places 1-4)",
+            label: "1/2 Finale 1",
+            sourceA: { type: "POOL_RANK", poolIndex: 0, rank: 1 },
+            sourceB: { type: "POOL_RANK", poolIndex: 1, rank: 2 },
+            placeholderA: "1er Poule A",
+            placeholderB: "2e Poule B",
+            venue: venueBourgenay,
+            time: "Jour 2 - 09h00",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          },
+          {
+            id: "ko_sf2",
+            bracket: "TOP",
+            stage: "1/2 Finales (Places 1-4)",
+            label: "1/2 Finale 2",
+            sourceA: { type: "POOL_RANK", poolIndex: 1, rank: 1 },
+            sourceB: { type: "POOL_RANK", poolIndex: 0, rank: 2 },
+            placeholderA: "1er Poule B",
+            placeholderB: "2e Poule A",
+            venue: venueBourgenay,
+            time: "Jour 2 - 09h50",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          },
+          {
+            id: "ko_p3",
+            bracket: "TOP",
+            stage: "Finales (Places 1-4)",
+            label: "Petite Finale (3e / 4e)",
+            sourceA: { type: "LOSER", matchId: "ko_sf1" },
+            sourceB: { type: "LOSER", matchId: "ko_sf2" },
+            placeholderA: "Perdant 1/2 Finale 1",
+            placeholderB: "Perdant 1/2 Finale 2",
+            venue: venueBourgenay,
+            time: "Jour 2 - 10h40",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          },
+          {
+            id: "ko_p1",
+            bracket: "TOP",
+            stage: "Finales (Places 1-4)",
+            label: "Grande Finale (1er / 2e)",
+            sourceA: { type: "WINNER", matchId: "ko_sf1" },
+            sourceB: { type: "WINNER", matchId: "ko_sf2" },
+            placeholderA: "Vainqueur 1/2 Finale 1",
+            placeholderB: "Vainqueur 1/2 Finale 2",
+            venue: venueBourgenay,
+            time: "Jour 2 - 11h30",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          }
+        ];
+
+        // Places 5 à 8 si au moins 4 équipes par poule (Salle Beauséjour)
+        if (numTeams >= 8) {
+          ko.push(
+            {
+              id: "ko_b_sf1",
+              bracket: "BOTTOM",
+              stage: "Classement 5-8",
+              label: "1/2 Classement 1 (5e-8e)",
+              sourceA: { type: "POOL_RANK", poolIndex: 0, rank: 3 },
+              sourceB: { type: "POOL_RANK", poolIndex: 1, rank: 4 },
+              placeholderA: "3e Poule A",
+              placeholderB: "4e Poule B",
+              venue: venueBeausejour,
+              time: "Jour 2 - 08h30",
+              refereeTeamId: "",
+              scoreA: "",
+              scoreB: "",
+              forfeit: "NONE"
+            },
+            {
+              id: "ko_b_sf2",
+              bracket: "BOTTOM",
+              stage: "Classement 5-8",
+              label: "1/2 Classement 2 (5e-8e)",
+              sourceA: { type: "POOL_RANK", poolIndex: 1, rank: 3 },
+              sourceB: { type: "POOL_RANK", poolIndex: 0, rank: 4 },
+              placeholderA: "3e Poule B",
+              placeholderB: "4e Poule A",
+              venue: venueBeausejour,
+              time: "Jour 2 - 09h15",
+              refereeTeamId: "",
+              scoreA: "",
+              scoreB: "",
+              forfeit: "NONE"
+            },
+            {
+              id: "ko_p7",
+              bracket: "BOTTOM",
+              stage: "Classement 5-8",
+              label: "Match 7e / 8e place",
+              sourceA: { type: "LOSER", matchId: "ko_b_sf1" },
+              sourceB: { type: "LOSER", matchId: "ko_b_sf2" },
+              placeholderA: "Perdant 1/2 Class. 1",
+              placeholderB: "Perdant 1/2 Class. 2",
+              venue: venueBeausejour,
+              time: "Jour 2 - 10h00",
+              refereeTeamId: "",
+              scoreA: "",
+              scoreB: "",
+              forfeit: "NONE"
+            },
+            {
+              id: "ko_p5",
+              bracket: "BOTTOM",
+              stage: "Classement 5-8",
+              label: "Match 5e / 6e place",
+              sourceA: { type: "WINNER", matchId: "ko_b_sf1" },
+              sourceB: { type: "WINNER", matchId: "ko_b_sf2" },
+              placeholderA: "Vainqueur 1/2 Class. 1",
+              placeholderB: "Vainqueur 1/2 Class. 2",
+              venue: venueBeausejour,
+              time: "Jour 2 - 10h45",
+              refereeTeamId: "",
+              scoreA: "",
+              scoreB: "",
+              forfeit: "NONE"
+            }
+          );
+        }
+
+        // Places 9 et 10 (5e de chaque poule)
+        if (numTeams >= 10) {
+          ko.push({
+            id: "ko_p9",
+            bracket: "BOTTOM",
+            stage: "Classement 9-10",
+            label: "Match 9e / 10e place",
+            sourceA: { type: "POOL_RANK", poolIndex: 0, rank: 5 },
+            sourceB: { type: "POOL_RANK", poolIndex: 1, rank: 5 },
+            placeholderA: "5e Poule A",
+            placeholderB: "5e Poule B",
+            venue: venueBeausejour,
+            time: "Jour 2 - 11h30",
+            refereeTeamId: "",
+            scoreA: "",
+            scoreB: "",
+            forfeit: "NONE"
+          });
+        }
+
+        return ko;
+      }
+
+      // Fallback générique si l'administrateur choisit un autre nombre de poules (ex: 3 ou 4 poules)
+      return [
+        {
+          id: "ko_sf1",
+          bracket: "TOP",
+          stage: "1/2 Finales",
+          label: "1/2 Finale 1",
+          sourceA: { type: "POOL_RANK", poolIndex: 0, rank: 1 },
+          sourceB: { type: "POOL_RANK", poolIndex: 1, rank: 2 },
+          placeholderA: "1er Poule A",
+          placeholderB: "2e Poule B",
+          venue: venueBourgenay,
+          time: "Jour 2 - 09h00",
+          refereeTeamId: "",
+          scoreA: "",
+          scoreB: "",
+          forfeit: "NONE"
+        },
+        {
+          id: "ko_sf2",
+          bracket: "TOP",
+          stage: "1/2 Finales",
+          label: "1/2 Finale 2",
+          sourceA: { type: "POOL_RANK", poolIndex: 1, rank: 1 },
+          sourceB: { type: "POOL_RANK", poolIndex: 0, rank: 2 },
+          placeholderA: "1er Poule B",
+          placeholderB: "2e Poule A",
+          venue: venueBourgenay,
+          time: "Jour 2 - 09h50",
+          refereeTeamId: "",
+          scoreA: "",
+          scoreB: "",
+          forfeit: "NONE"
+        },
+        {
+          id: "ko_p3",
+          bracket: "TOP",
+          stage: "Finales",
+          label: "Petite Finale (3e / 4e)",
+          sourceA: { type: "LOSER", matchId: "ko_sf1" },
+          sourceB: { type: "LOSER", matchId: "ko_sf2" },
+          placeholderA: "Perdant 1/2 Finale 1",
+          placeholderB: "Perdant 1/2 Finale 2",
+          venue: venueBourgenay,
+          time: "Jour 2 - 10h40",
+          refereeTeamId: "",
+          scoreA: "",
+          scoreB: "",
+          forfeit: "NONE"
+        },
+        {
+          id: "ko_p1",
+          bracket: "TOP",
+          stage: "Finales",
+          label: "Grande Finale (1er / 2e)",
+          sourceA: { type: "WINNER", matchId: "ko_sf1" },
+          sourceB: { type: "WINNER", matchId: "ko_sf2" },
+          placeholderA: "Vainqueur 1/2 Finale 1",
+          placeholderB: "Vainqueur 1/2 Finale 2",
+          venue: venueBourgenay,
+          time: "Jour 2 - 11h30",
+          refereeTeamId: "",
+          scoreA: "",
+          scoreB: "",
+          forfeit: "NONE"
+        }
+      ];
+    }
+
+    function autoAssignKnockoutReferees() {
+      if (!state?.knockoutMatches) return;
+      const teams = state.teams || [];
+      if (!teams.length) return;
+      state.knockoutMatches.forEach((km, idx) => {
+        if (!km.refereeTeamId) {
+          km.refereeTeamId = teams[(idx * 3 + 2) % teams.length].id;
+        }
+      });
+      if (state.initialized) saveState();
+    }
+
+    function resolveKnockoutMatches() {
+      const standingsCache = {};
+      const completedCache = {};
+
+      for (let p = 0; p < state.config.numPools; p++) {
+        standingsCache[p] = computePoolStandings(p);
+        completedCache[p] = isPoolCompleted(p);
+      }
+
+      const resolvedMap = {};
+
+      const resolveSource = (src) => {
+        if (!src) return null;
+        if (src.type === "POOL_RANK") {
+          // Ne bascule les équipes en phase finale que lorsque tous les matchs de la poule sont joués
+          if (!completedCache[src.poolIndex]) return null;
+          const table = standingsCache[src.poolIndex] || [];
+          return table[src.rank - 1]?.teamId || null;
+        }
+        if (src.type === "WINNER") {
+          return resolvedMap[src.matchId]?.winnerId || null;
+        }
+        if (src.type === "LOSER") {
+          return resolvedMap[src.matchId]?.loserId || null;
+        }
+        return null;
+      };
+
+      return state.knockoutMatches.map(km => {
+        const teamAId = resolveSource(km.sourceA);
+        const teamBId = resolveSource(km.sourceB);
+        let winnerId = null;
+        let loserId = null;
+
+        if (teamAId && teamBId && isMatchPlayed(km)) {
+          const sA = Number(km.scoreA) || 0;
+          const sB = Number(km.scoreB) || 0;
+          if (km.forfeit === "A") {
+            winnerId = teamBId;
+            loserId = teamAId;
+          } else if (km.forfeit === "B") {
+            winnerId = teamAId;
+            loserId = teamBId;
+          } else if (sA >= sB) {
+            winnerId = teamAId;
+            loserId = teamBId;
+          } else {
+            winnerId = teamBId;
+            loserId = teamAId;
+          }
+        }
+
+        const item = { ...km, teamAId, teamBId, winnerId, loserId };
+        resolvedMap[km.id] = item;
+        return item;
+      });
+    }
+
+    function computeFinalTournamentRanking() {
+      const resolved = resolveKnockoutMatches();
+      const ranking = [];
+
+      const assignRank = (matchId, winRank, loseRank) => {
+        const m = resolved.find(x => x.id === matchId);
+        if (m && m.winnerId && m.loserId) {
+          ranking.push({ rank: winRank, teamId: m.winnerId });
+          ranking.push({ rank: loseRank, teamId: m.loserId });
+        }
+      };
+
+      assignRank("ko_p1", 1, 2);
+      assignRank("ko_p3", 3, 4);
+      assignRank("ko_p5", 5, 6);
+      assignRank("ko_p7", 7, 8);
+      assignRank("ko_p9", 9, 10);
+
+      return { ranking };
+    }
+
+    /*************************************************************************
+     * 8. GESTION DE LA NAVIGATION & AUTHENTIFICATION ADMIN
+     *************************************************************************/
     function toggleAdminAccess() {
       if (isAdmin) {
         isAdmin = false;
         sessionStorage.removeItem("ugsel_2027_admin");
         currentTab = "public-pools";
-        showToast("Déconnexion de l'espace administration.", "info");
         renderApp();
+        showToast("Mode visiteur activé.", "info");
       } else {
         const modal = document.getElementById("admin-modal");
-        document.getElementById("admin-login-error").classList.add("hidden");
-        document.getElementById("admin-password-input").value = "";
+        const input = document.getElementById("admin-password-input");
+        const err = document.getElementById("admin-login-error");
+        err.classList.add("hidden");
+        input.value = "";
         modal.classList.remove("hidden");
         modal.classList.add("flex");
-        setTimeout(() => document.getElementById("admin-password-input").focus(), 100);
+        setTimeout(() => input.focus(), 50);
       }
     }
 
@@ -1490,164 +1421,75 @@
     function handleAdminLogin(e) {
       e.preventDefault();
       const val = document.getElementById("admin-password-input").value;
+      const err = document.getElementById("admin-login-error");
+
       if (val === ADMIN_PASSWORD) {
         isAdmin = true;
         sessionStorage.setItem("ugsel_2027_admin", "true");
         closeAdminModal();
         currentTab = "admin-pools";
-        showToast("Bienvenue dans l'espace Administration UGSEL 2027 !", "success");
         renderApp();
+        showToast("Connexion administration réussie !", "success");
       } else {
-        document.getElementById("admin-login-error").classList.remove("hidden");
+        err.classList.remove("hidden");
       }
     }
 
-    function switchTab(tabId) {
+    function setTab(tabId) {
       currentTab = tabId;
-      if (tabId !== "public-team") {
-        selectedTeamId = null;
-      }
+      selectedTeamId = null;
       renderApp();
     }
 
     function openTeamDetail(teamId) {
-      if (!teamId) return;
       selectedTeamId = teamId;
-      currentTab = "public-team";
       renderApp();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return "";
-      return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+    function closeTeamDetail() {
+      selectedTeamId = null;
+      renderApp();
     }
 
-    function getTeamName(teamId, fallback = "À déterminer") {
-      if (!teamId) return fallback;
-      const t = state.teams.find(x => x.id === teamId);
-      return t ? t.name : fallback;
-    }
-
-    /**
-     * Génère l'avatar / logo d'une équipe (image uploadée ou badge initiales UGSEL)
-     */
-    function getTeamAvatarHtml(teamId, sizeClass = "w-7 h-7 text-[11px]") {
-      const t = teamId ? state.teams.find(x => x.id === teamId) : null;
-      if (t && t.logoDataUrl) {
-        return `<img src="${t.logoDataUrl}" alt="${escapeHtml(t.name)}" class="${sizeClass} rounded-full object-cover border border-slate-200 bg-white shrink-0 shadow-2xs" />`;
-      }
-      if (!t) {
-        return `<span class="${sizeClass} rounded-full bg-slate-200 text-slate-500 font-black inline-flex items-center justify-center shrink-0">?</span>`;
-      }
-      const clean = t.name.replace(/^Équipe\s+/i, "").trim();
-      const initials = clean.slice(0, 2).toUpperCase();
-      const palette = [
-        "bg-ugsel-navy text-white",
-        "bg-ugsel-azure text-white",
-        "bg-ugsel-orange text-white",
-        "bg-ugsel-gold text-ugsel-navy",
-        "bg-emerald-700 text-white"
-      ];
-      const idx = state.teams.findIndex(x => x.id === teamId);
-      const colorCls = palette[(idx >= 0 ? idx : 0) % palette.length];
-      return `<span class="${sizeClass} rounded-full ${colorCls} font-black inline-flex items-center justify-center shrink-0 shadow-2xs">${escapeHtml(initials)}</span>`;
-    }
-
-    function getTeamBadgeInline(teamId, fallback = "À déterminer", reverse = false, avatarSize = "w-7 h-7 text-[11px]") {
-      const name = getTeamName(teamId, fallback);
-      const avatar = getTeamAvatarHtml(teamId, avatarSize);
-      if (reverse) {
-        return `<span class="inline-flex items-center justify-end gap-1.5 sm:gap-2 min-w-0 max-w-full">
-          <span class="line-clamp-2 text-right leading-tight break-words">${escapeHtml(name)}</span>
-          ${avatar}
-        </span>`;
-      }
-      return `<span class="inline-flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-        ${avatar}
-        <span class="line-clamp-2 text-left leading-tight break-words">${escapeHtml(name)}</span>
-      </span>`;
-    }
-
-    function getRefereeBadge(refTeamId) {
-      if (!refTeamId) {
-        return `<span class="inline-flex items-center gap-1 text-xs font-medium text-slate-400 italic">Arbitre non désigné</span>`;
-      }
-      const name = getTeamName(refTeamId);
-      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300/80 shadow-xs" title="Équipe chargée de l'arbitrage">
-        <svg class="w-3.5 h-3.5 text-ugsel-orange shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/>
-        </svg>
-        <span>Arbitrage : <strong>${escapeHtml(name)}</strong></span>
-      </span>`;
-    }
-
-    function getVenueBadge(venueName) {
-      const v = venueName || "Salle à définir";
-      const isBourgenay = v.toLowerCase().includes("bourgenay");
-      const badgeColors = isBourgenay
-        ? "bg-orange-50 text-orange-900 border-orange-200"
-        : "bg-sky-50 text-ugsel-navy border-sky-200";
-      const iconColor = isBourgenay ? "text-ugsel-orange" : "text-ugsel-azure";
-      return `<span class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border ${badgeColors}">
-        <svg class="w-3.5 h-3.5 ${iconColor} shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
-        </svg>
-        <span>${escapeHtml(v)}</span>
-      </span>`;
-    }
-
-    /*************************************************************************
-     * 8. RENDU DE LA NAVIGATION & DES VUES
-     *************************************************************************/
     function renderNavigation() {
-      const btn = document.getElementById("admin-toggle-btn");
-      const label = document.getElementById("admin-toggle-label");
+      const nav = document.getElementById("main-nav");
+      const toggleBtn = document.getElementById("admin-toggle-btn");
+      const toggleLabel = document.getElementById("admin-toggle-label");
+
       if (isAdmin) {
-        btn.className = "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition active:scale-95 bg-ugsel-orange text-white hover:bg-orange-600";
-        label.textContent = "Quitter Admin";
+        toggleLabel.textContent = "Quitter Admin";
+        toggleBtn.className = "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition active:scale-95 bg-ugsel-orange text-white hover:bg-orange-600";
       } else {
-        btn.className = "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition active:scale-95 bg-white text-ugsel-navy hover:bg-sky-50";
-        label.textContent = "Accès Admin";
+        toggleLabel.textContent = "Accès Admin";
+        toggleBtn.className = "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition active:scale-95 bg-white text-ugsel-navy hover:bg-sky-50";
       }
 
-      const nav = document.getElementById("main-nav");
-      const publicTabs = [
-        { id: "public-pools", label: "Poules & Classements", icon: "M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" },
-        { id: "public-schedule", label: "Calendrier & Arbitrage", icon: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" },
-        { id: "public-knockout", label: "Phases Finales & Classement Général", icon: "M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" }
-      ];
+      const tabs = isAdmin
+        ? [
+            { id: "admin-pools", label: "Matchs de Poules & Scores" },
+            { id: "admin-knockout", label: "Phases Finales & Classement" },
+            { id: "admin-settings", label: "Structure, Équipes & Salles" },
+            { id: "public-pools", label: "Aperçu Public : Poules" },
+            { id: "public-schedule", label: "Aperçu Public : Calendrier" },
+            { id: "public-knockout", label: "Aperçu Public : Tableau Final" }
+          ]
+        : [
+            { id: "public-pools", label: "Poules & Classements" },
+            { id: "public-schedule", label: "Calendrier & Arbitrage" },
+            { id: "public-knockout", label: "Phases Finales" }
+          ];
 
-      const adminTabs = [
-        { id: "admin-pools", label: "Admin : Matchs de Poules & Arbitres", icon: "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" },
-        { id: "admin-knockout", label: "Admin : Phases Finales & Classement", icon: "M13 10V3L4 14h7v7l9-11h-7z" },
-        { id: "admin-settings", label: "Admin : Structure, Équipes & Salles", icon: "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" },
-        ...publicTabs
-      ];
-
-      const tabsToRender = isAdmin ? adminTabs : publicTabs;
-      nav.innerHTML = tabsToRender.map(t => {
-        const active = currentTab === t.id || (t.id === "public-pools" && currentTab === "public-team");
-        const isAdmTab = t.id.startsWith("admin-");
-        let cls = "flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition ";
-        if (active) {
-          cls += isAdmTab
-            ? "bg-ugsel-gold text-ugsel-navy shadow-md"
-            : "bg-ugsel-azure text-white shadow-md";
-        } else {
-          cls += "text-blue-100 hover:bg-white/10 hover:text-white";
-        }
+      nav.innerHTML = tabs.map(t => {
+        const active = currentTab === t.id && !selectedTeamId;
         return `
-          <button onclick="switchTab('${t.id}')" class="${cls}">
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${t.icon}"/>
-            </svg>
-            <span>${t.label}</span>
+          <button onclick="setTab('${t.id}')"
+            class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold whitespace-nowrap transition ${
+              active
+                ? "bg-ugsel-gold text-ugsel-navy shadow-sm"
+                : "text-blue-100 hover:bg-white/10 hover:text-white"
+            }">
+            ${escapeHtml(t.label)}
           </button>
         `;
       }).join("");
@@ -1658,119 +1500,111 @@
       renderNavigation();
       const main = document.getElementById("app-content");
 
-      if (currentTab === "public-pools") {
-        main.innerHTML = renderPublicPoolsView();
-      } else if (currentTab === "public-team") {
-        main.innerHTML = renderPublicTeamDetailView();
-      } else if (currentTab === "public-schedule") {
-        main.innerHTML = renderPublicScheduleView();
-      } else if (currentTab === "public-knockout") {
-        main.innerHTML = renderPublicKnockoutView();
-      } else if (currentTab === "admin-settings" && isAdmin) {
-        main.innerHTML = renderAdminSettingsView();
-      } else if (currentTab === "admin-pools" && isAdmin) {
-        main.innerHTML = renderAdminPoolsView();
-      } else if (currentTab === "admin-knockout" && isAdmin) {
-        main.innerHTML = renderAdminKnockoutView();
-      } else {
-        currentTab = "public-pools";
-        main.innerHTML = renderPublicPoolsView();
+      if (selectedTeamId) {
+        main.innerHTML = renderTeamDetailView(selectedTeamId);
+        return;
+      }
+
+      switch (currentTab) {
+        case "admin-settings":
+          main.innerHTML = isAdmin ? renderAdminSettingsView() : renderPublicPoolsView();
+          break;
+        case "admin-pools":
+          main.innerHTML = isAdmin ? renderAdminPoolsView() : renderPublicPoolsView();
+          break;
+        case "admin-knockout":
+          main.innerHTML = isAdmin ? renderAdminKnockoutView() : renderPublicKnockoutView();
+          break;
+        case "public-schedule":
+          main.innerHTML = renderPublicScheduleView();
+          break;
+        case "public-knockout":
+          main.innerHTML = renderPublicKnockoutView();
+          break;
+        case "public-pools":
+        default:
+          main.innerHTML = renderPublicPoolsView();
+          break;
       }
     }
 
     /*************************************************************************
-     * 9. VUE PUBLIQUE 1 : POULES & CLASSEMENTS
+     * 9. VUE PUBLIQUE 1 : POULES & CLASSEMENTS + FICHE ÉQUIPE DÉTAILLÉE
      *************************************************************************/
     function renderPublicPoolsView() {
       const { numPools, ptsWin, ptsLoss, ptsForfeit } = state.config;
-      const totalPlayed = state.poolMatches.filter(isMatchPlayed).length;
-      const totalMatches = state.poolMatches.length;
-
       let poolsHtml = "";
+
       for (let p = 0; p < numPools; p++) {
-        const standings = computePoolStandings(p);
         const letter = getPoolLetter(p);
+        const standings = computePoolStandings(p);
+        const poolMatches = state.poolMatches.filter(m => m.poolIndex === p);
+        const playedCount = poolMatches.filter(isMatchPlayed).length;
 
-        const rowsHtml = standings.map(row => {
-          const isQualifiedTop = row.rank <= 2;
-          const rankBadge = row.rank === 1
-            ? `<span class="w-7 h-7 rounded-lg gold-shimmer text-ugsel-navy font-black text-xs flex items-center justify-center shadow-xs">1</span>`
-            : row.rank === 2
-              ? `<span class="w-7 h-7 rounded-lg bg-ugsel-azure text-white font-black text-xs flex items-center justify-center shadow-xs">2</span>`
-              : `<span class="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">${row.rank}</span>`;
+        const rows = standings.map((s, idx) => {
+          const rank = idx + 1;
+          const isQualified = rank <= 2;
+          const rowCls = isQualified
+            ? "bg-emerald-50/50 hover:bg-emerald-50"
+            : "hover:bg-slate-50";
+          const rankBadge = isQualified
+            ? `<span class="w-6 h-6 rounded-lg bg-emerald-600 text-white font-black text-xs inline-flex items-center justify-center shadow-2xs">${rank}</span>`
+            : `<span class="w-6 h-6 rounded-lg bg-slate-200 text-slate-700 font-bold text-xs inline-flex items-center justify-center">${rank}</span>`;
 
-          const qualifBadge = isQualifiedTop
-            ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">1/2 Finales (Places 1-4)</span>`
-            : row.rank <= 4
-              ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-sky-50 text-ugsel-navy border border-sky-200">Classement (Places 5-8)</span>`
-              : `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-slate-100 text-slate-600">Match 9e / 10e place</span>`;
-
-          const diffFormatted = row.diff > 0 ? `+${row.diff}` : `${row.diff}`;
-          const diffColor = row.diff > 0 ? "text-emerald-600" : row.diff < 0 ? "text-red-600" : "text-slate-500";
+          const diffStr = s.diff > 0 ? `+${s.diff}` : `${s.diff}`;
+          const diffCls = s.diff > 0 ? "text-emerald-700" : s.diff < 0 ? "text-red-600" : "text-slate-500";
 
           return `
-            <tr onclick="openTeamDetail('${row.team.id}')" title="Cliquez pour voir le classement et le calendrier complet de ${escapeHtml(row.team.name)}"
-              class="cursor-pointer border-b border-slate-100 hover:bg-sky-50/80 transition group ${isQualifiedTop ? 'bg-emerald-50/20' : ''}">
-              <td class="py-3 px-3">${rankBadge}</td>
-              <td class="py-3 px-3">
-                <div class="flex items-center gap-2.5">
-                  ${getTeamAvatarHtml(row.team.id, "w-8 h-8 text-xs")}
-                  <div>
-                    <div class="font-bold text-ugsel-navy group-hover:text-ugsel-azure text-sm sm:text-base flex items-center gap-1.5 transition">
-                      <span>${escapeHtml(row.team.name)}</span>
-                      <svg class="w-3.5 h-3.5 text-ugsel-azure opacity-0 group-hover:opacity-100 transition shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                      </svg>
-                    </div>
-                    <div class="mt-0.5">${qualifBadge}</div>
-                  </div>
+            <tr onclick="openTeamDetail('${s.teamId}')" class="border-b border-slate-100 last:border-b-0 cursor-pointer transition ${rowCls}">
+              <td class="py-3 px-2.5 text-center">${rankBadge}</td>
+              <td class="py-3 px-2.5 font-bold text-ugsel-navy text-xs sm:text-sm">
+                <div class="flex items-center justify-between gap-2">
+                  ${getTeamBadgeInline(s.teamId, "", false, "w-7 h-7 text-[11px]")}
+                  <span class="text-[10px] text-ugsel-azure font-semibold shrink-0 hidden sm:inline">Fiche →</span>
                 </div>
               </td>
-              <td class="py-3 px-3 text-center">
-                <span class="inline-block px-2.5 py-1 rounded-lg bg-ugsel-navy text-white font-black text-sm">${row.pts}</span>
-              </td>
-              <td class="py-3 px-2 text-center text-sm font-semibold text-slate-700">${row.played}</td>
-              <td class="py-3 px-2 text-center text-sm font-semibold text-emerald-700">${row.wins}</td>
-              <td class="py-3 px-2 text-center text-sm font-semibold text-slate-600">${row.losses}</td>
-              <td class="py-3 px-2 text-center text-sm font-semibold text-red-600">${row.forfeits}</td>
-              <td class="py-3 px-2 text-center text-xs sm:text-sm text-slate-600 hidden sm:table-cell">${row.pf}</td>
-              <td class="py-3 px-2 text-center text-xs sm:text-sm text-slate-600 hidden sm:table-cell">${row.pa}</td>
-              <td class="py-3 px-3 text-center text-sm font-extrabold ${diffColor}">${diffFormatted}</td>
+              <td class="py-3 px-2 text-center font-black text-sm text-ugsel-navy bg-sky-50/40">${s.points}</td>
+              <td class="py-3 px-2 text-center text-xs font-semibold text-slate-600">${s.played}</td>
+              <td class="py-3 px-2 text-center text-xs font-bold text-emerald-700">${s.wins}</td>
+              <td class="py-3 px-2 text-center text-xs font-semibold text-slate-500">${s.losses}</td>
+              <td class="py-3 px-2 text-center text-xs font-extrabold ${diffCls}">${diffStr}</td>
+              <td class="py-3 px-2 text-center text-[11px] text-slate-400 hidden sm:table-cell">${s.pf}/${s.pa}</td>
             </tr>
           `;
         }).join("");
 
         poolsHtml += `
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200/90 overflow-hidden animate-fade-in">
-            <div class="ugsel-gradient px-5 py-3.5 flex items-center justify-between">
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="ugsel-gradient px-5 py-3.5 text-white flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5">
-                <span class="w-8 h-8 rounded-xl bg-ugsel-gold text-ugsel-navy font-black flex items-center justify-center text-base shadow">
-                  ${letter}
-                </span>
-                <h2 class="text-white font-extrabold text-lg">Poule ${letter}</h2>
+                <span class="w-8 h-8 rounded-xl bg-ugsel-gold text-ugsel-navy font-black flex items-center justify-center shadow">${letter}</span>
+                <div>
+                  <h3 class="font-black text-base sm:text-lg leading-tight">Poule ${letter}</h3>
+                  <p class="text-[11px] text-blue-200">${playedCount}/${poolMatches.length} matchs joués</p>
+                </div>
               </div>
-              <button onclick="filters.pool='${p}'; switchTab('public-schedule');"
-                class="text-xs font-bold px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition">
-                Voir les matchs →
-              </button>
+              <span class="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] font-bold text-sky-100">
+                Top 2 → Tableau Final
+              </span>
             </div>
+
             <div class="overflow-x-auto">
               <table class="w-full text-left border-collapse">
                 <thead>
-                  <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                    <th class="py-2.5 px-3 w-12">Rg</th>
-                    <th class="py-2.5 px-3">Équipe</th>
-                    <th class="py-2.5 px-3 text-center">Pts</th>
-                    <th class="py-2.5 px-2 text-center" title="Matchs Joués">J</th>
-                    <th class="py-2.5 px-2 text-center" title="Victoires">G</th>
-                    <th class="py-2.5 px-2 text-center" title="Défaites">P</th>
-                    <th class="py-2.5 px-2 text-center" title="Forfaits">F</th>
-                    <th class="py-2.5 px-2 text-center hidden sm:table-cell" title="Points Pour">PP</th>
-                    <th class="py-2.5 px-2 text-center hidden sm:table-cell" title="Points Contre">PC</th>
-                    <th class="py-2.5 px-3 text-center" title="Goal-Average Général">Diff</th>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[10px] sm:text-[11px] font-extrabold uppercase text-slate-500">
+                    <th class="py-2.5 px-2.5 text-center w-10">#</th>
+                    <th class="py-2.5 px-2.5">Équipe <span class="font-normal lowercase text-slate-400">(cliquer pour détails)</span></th>
+                    <th class="py-2.5 px-2 text-center bg-sky-50/70 text-ugsel-navy">Pts</th>
+                    <th class="py-2.5 px-2 text-center">J</th>
+                    <th class="py-2.5 px-2 text-center">V</th>
+                    <th class="py-2.5 px-2 text-center">D</th>
+                    <th class="py-2.5 px-2 text-center">Diff</th>
+                    <th class="py-2.5 px-2 text-center hidden sm:table-cell">PP/PC</th>
                   </tr>
                 </thead>
-                <tbody>${rowsHtml}</tbody>
+                <tbody>
+                  ${rows}
+                </tbody>
               </table>
             </div>
           </div>
@@ -1778,557 +1612,453 @@
       }
 
       return `
-        <div class="space-y-6">
-          <!-- Info Banner -->
-          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 class="text-xl font-black text-ugsel-navy">Phase de Poules — Classements en direct</h2>
-              <p class="text-xs sm:text-sm text-slate-600 mt-1">
-                Barème : <strong class="text-ugsel-navy">${ptsWin} pts</strong> Victoire •
-                <strong class="text-ugsel-navy">${ptsLoss} pt</strong> Défaite •
-                <strong class="text-red-600">${ptsForfeit} pt</strong> Forfait.
-                Départage : <strong>Goal-average particulier</strong> puis <strong>Goal-average général</strong>.
-                <span class="block sm:inline text-ugsel-azure font-semibold mt-0.5 sm:mt-0 sm:ml-1">💡 Cliquez sur une équipe pour afficher sa fiche complète (classement + matchs).</span>
-              </p>
-            </div>
-            <div class="flex items-center gap-3 shrink-0">
-              <div class="px-4 py-2 rounded-xl bg-ugsel-bg border border-slate-200 text-right">
-                <div class="text-[11px] font-bold uppercase text-slate-500">Avancement Poules</div>
-                <div class="text-base font-black text-ugsel-navy">${totalPlayed} / ${totalMatches} matchs joués</div>
-              </div>
-            </div>
+        <div class="space-y-6 animate-fade-in">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            ${poolsHtml}
           </div>
 
-          <!-- Pools Grid -->
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-            ${poolsHtml}
+          <div class="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="inline-flex items-center gap-1.5 font-bold text-emerald-700">
+                <span class="w-3 h-3 rounded bg-emerald-600"></span> Qualifiés pour le titre (1er et 2e de poule)
+              </span>
+              <span>•</span>
+              <span>Barème : <strong>${ptsWin} pts</strong> Victoire, <strong>${ptsLoss} pt</strong> Défaite, <strong>${ptsForfeit} pt</strong> Forfait</span>
+            </div>
+            <span class="text-slate-400 font-medium">Départage : Points → Goal-average particulier → Goal-average général</span>
           </div>
         </div>
       `;
     }
 
-    /*************************************************************************
-     * 9B. VUE PUBLIQUE FICHE ÉQUIPE : CLASSEMENT & CALENDRIER SUR UNE PAGE
-     *************************************************************************/
-    function renderPublicTeamDetailView() {
-      const team = state.teams.find(t => t.id === selectedTeamId) || state.teams[0];
+    function renderTeamDetailView(teamId) {
+      const team = getTeamById(teamId);
       if (!team) return renderPublicPoolsView();
 
-      const poolLetter = getPoolLetter(team.poolIndex);
+      const letter = getPoolLetter(team.poolIndex);
       const standings = computePoolStandings(team.poolIndex);
-      const myStanding = standings.find(s => s.team.id === team.id);
+      const rankIdx = standings.findIndex(s => s.teamId === teamId);
+      const myStat = standings[rankIdx];
 
-      const resolvedKO = resolveKnockoutMatches();
-      const allMatches = [
-        ...state.poolMatches.map(m => ({ ...m, displayStage: `Poule ${getPoolLetter(m.poolIndex)}` })),
-        ...resolvedKO.map(m => ({ ...m, displayStage: m.label }))
+      const myPoolMatches = state.poolMatches.filter(m => m.teamAId === teamId || m.teamBId === teamId);
+      const myKoMatches = resolveKnockoutMatches().filter(m => m.teamAId === teamId || m.teamBId === teamId);
+      const myRefMatches = [
+        ...state.poolMatches.filter(m => m.refereeTeamId === teamId).map(m => ({ ...m, stageLabel: `Poule ${getPoolLetter(m.poolIndex)}` })),
+        ...resolveKnockoutMatches().filter(m => m.refereeTeamId === teamId).map(m => ({ ...m, stageLabel: m.label }))
       ];
 
-      // Matchs joués ou à jouer par l'équipe
-      const teamMatches = allMatches.filter(m => m.teamAId === team.id || m.teamBId === team.id);
-      // Matchs arbitrés par l'équipe
-      const refMatches = allMatches.filter(m => m.refereeTeamId === team.id);
-
-      const standingsRowsHtml = standings.map(row => {
-        const isMe = row.team.id === team.id;
-        const diffFormatted = row.diff > 0 ? `+${row.diff}` : `${row.diff}`;
-        const diffColor = row.diff > 0 ? "text-emerald-600" : row.diff < 0 ? "text-red-600" : "text-slate-500";
-        return `
-          <tr onclick="openTeamDetail('${row.team.id}')"
-            class="cursor-pointer border-b border-slate-100 last:border-b-0 transition ${isMe ? 'bg-amber-50/90 font-bold' : 'hover:bg-slate-50'}">
-            <td class="py-2.5 px-3 text-center">
-              <span class="w-6 h-6 rounded-md ${isMe ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'} font-black text-xs inline-flex items-center justify-center">
-                ${row.rank}
-              </span>
-            </td>
-            <td class="py-2.5 px-3">
-              <div class="flex items-center gap-2">
-                ${getTeamAvatarHtml(row.team.id, "w-7 h-7 text-[10px]")}
-                <span class="text-sm ${isMe ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">${escapeHtml(row.team.name)}</span>
-              </div>
-            </td>
-            <td class="py-2.5 px-3 text-center">
-              <span class="px-2 py-0.5 rounded-md ${isMe ? 'bg-ugsel-navy text-white' : 'bg-slate-100 text-ugsel-navy'} font-black text-xs">${row.pts}</span>
-            </td>
-            <td class="py-2.5 px-2 text-center text-xs font-semibold text-slate-600">${row.played}</td>
-            <td class="py-2.5 px-2 text-center text-xs font-semibold text-emerald-700">${row.wins}</td>
-            <td class="py-2.5 px-2 text-center text-xs font-semibold text-slate-600">${row.losses}</td>
-            <td class="py-2.5 px-3 text-center text-xs font-extrabold ${diffColor}">${diffFormatted}</td>
-          </tr>
-        `;
-      }).join("");
-
-      const renderMatchItem = (m, isRefMode = false) => {
+      const renderCompactMatchLine = (m, badgeLabel) => {
         const played = isMatchPlayed(m);
-        let winA = false, winB = false;
-        if (played) {
-          if (m.forfeit === "A") winB = true;
-          else if (m.forfeit === "B") winA = true;
-          else if (Number(m.scoreA) > Number(m.scoreB)) winA = true;
-          else if (Number(m.scoreB) > Number(m.scoreA)) winB = true;
-        }
-
-        let resultBadge = "";
-        if (!isRefMode && played) {
-          const iAmA = m.teamAId === team.id;
-          const won = (iAmA && winA) || (!iAmA && winB);
-          resultBadge = won
-            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">Victoire</span>`
-            : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-red-100 text-red-700 border border-red-200">Défaite</span>`;
-        }
-
-        const scoreHtml = played
-          ? `<div class="flex items-center gap-1 shrink-0">
-              <span class="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black text-xs sm:text-sm ${winA ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'}">${m.forfeit === "A" ? "F" : m.scoreA}</span>
-              <span class="text-slate-400 font-bold text-xs">-</span>
-              <span class="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black text-xs sm:text-sm ${winB ? 'bg-ugsel-orange text-white' : 'bg-slate-100 text-slate-700'}">${m.forfeit === "B" ? "F" : m.scoreB}</span>
-            </div>`
-          : `<span class="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] sm:text-xs uppercase shrink-0">À venir</span>`;
+        const sA = Number(m.scoreA) || 0;
+        const sB = Number(m.scoreB) || 0;
+        const winA = played && (m.forfeit === "B" || (m.forfeit === "NONE" && sA > sB));
+        const winB = played && (m.forfeit === "A" || (m.forfeit === "NONE" && sB > sA));
 
         return `
-          <div class="p-3 sm:p-3.5 rounded-2xl border ${isRefMode ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200 bg-slate-50/70'} space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px] sm:text-xs">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-md font-extrabold ${m.phase === 'POULE' ? 'bg-ugsel-navy text-white' : 'gold-shimmer text-ugsel-navy'}">
-                  ${escapeHtml(m.displayStage)}
-                </span>
-                <span class="font-bold text-slate-700 bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                  🕒 ${escapeHtml(formatMatchTime(m.time))}
-                </span>
-                ${getVenueBadge(m.venue)}
+          <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-md bg-ugsel-navy text-white font-bold">${escapeHtml(badgeLabel)}</span>
+                <span class="font-bold text-slate-600">${escapeHtml(formatMatchTime(m.time))}</span>
               </div>
-              <div>${resultBadge || getRefereeBadge(m.refereeTeamId)}</div>
+              ${getVenueBadge(m.venue)}
             </div>
 
-            <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-3 pt-1">
-              <div class="flex justify-end min-w-0">
-                <span class="text-xs sm:text-sm max-w-full ${m.teamAId === team.id ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                  ${getTeamBadgeInline(m.teamAId, m.placeholderA || "À déterminer", true, "w-5 h-5 sm:w-6 sm:h-6 text-[9px] sm:text-[10px]")}
-                </span>
+            <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+              <div class="text-right text-xs sm:text-sm ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                ${getTeamBadgeInline(m.teamAId, m.placeholderA, true, "w-6 h-6 text-[10px]")}
               </div>
-              <div class="flex justify-center shrink-0">${scoreHtml}</div>
-              <div class="flex justify-start min-w-0">
-                <span class="text-xs sm:text-sm max-w-full ${m.teamBId === team.id ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                  ${getTeamBadgeInline(m.teamBId, m.placeholderB || "À déterminer", false, "w-5 h-5 sm:w-6 sm:h-6 text-[9px] sm:text-[10px]")}
-                </span>
+              <div class="px-2.5 py-1 rounded-xl font-black text-xs sm:text-sm shrink-0 ${played ? 'bg-ugsel-navy text-white' : 'bg-white border border-slate-300 text-slate-500'}">
+                ${played ? `${m.scoreA} - ${m.scoreB}` : "VS"}
+              </div>
+              <div class="text-left text-xs sm:text-sm ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                ${getTeamBadgeInline(m.teamBId, m.placeholderB, false, "w-6 h-6 text-[10px]")}
               </div>
             </div>
           </div>
         `;
       };
 
-      const teamSwitcherOptions = state.teams.map(t =>
-        `<option value="${t.id}" ${t.id === team.id ? "selected" : ""}>${escapeHtml(t.name)} (Poule ${getPoolLetter(t.poolIndex)})</option>`
-      ).join("");
-
       return `
         <div class="space-y-6 animate-fade-in">
-          <!-- Barre de retour & sélecteur rapide d'équipe -->
-          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <button onclick="switchTab('public-pools')"
-              class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-ugsel-navy text-xs sm:text-sm font-extrabold transition self-start">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-              Retour aux Poules & Classements
+          <div class="flex items-center justify-between">
+            <button onclick="closeTeamDetail()" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-bold text-ugsel-navy hover:bg-slate-50 shadow-2xs transition">
+              ← Retour aux poules
             </button>
-
-            <div class="flex items-center gap-2">
-              <label class="text-xs font-bold text-slate-500 whitespace-nowrap">Changer d'équipe :</label>
-              <select onchange="openTeamDetail(this.value)"
-                class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-bold text-ugsel-navy outline-none focus:border-ugsel-azure">
-                ${teamSwitcherOptions}
-              </select>
-            </div>
           </div>
 
-          <!-- En-tête identité de l'équipe -->
-          <div class="ugsel-gradient rounded-3xl p-6 text-white shadow-lg border-b-4 border-ugsel-gold flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <!-- En-tête Équipe & Classement -->
+          <div class="ugsel-gradient rounded-3xl p-5 sm:p-6 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
-              <div class="p-1 bg-white rounded-full shadow-lg">
-                ${getTeamAvatarHtml(team.id, "w-16 h-16 sm:w-20 sm:h-20 text-2xl")}
-              </div>
+              ${getTeamAvatarHtml(teamId, "w-16 h-16 text-xl")}
               <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-gold text-ugsel-navy font-black text-xs uppercase">
-                    Poule ${poolLetter}
-                  </span>
-                  ${myStanding ? `
-                    <span class="px-2.5 py-0.5 rounded-lg bg-white/15 text-sky-100 font-bold text-xs">
-                      ${myStanding.rank}${myStanding.rank === 1 ? 'er' : 'e'} de la poule
-                    </span>
-                  ` : ""}
-                </div>
-                <h2 class="text-2xl sm:text-3xl font-black tracking-tight mt-1">${escapeHtml(team.name)}</h2>
+                <span class="px-2.5 py-0.5 rounded-md bg-ugsel-gold text-ugsel-navy text-xs font-black uppercase">Poule ${letter}</span>
+                <h2 class="text-2xl sm:text-3xl font-black mt-1">${escapeHtml(team.name)}</h2>
               </div>
             </div>
-
-            ${myStanding ? `
-              <div class="grid grid-cols-4 gap-2 sm:gap-3 bg-white/10 p-3.5 rounded-2xl border border-white/15 text-center">
+            ${myStat ? `
+              <div class="grid grid-cols-4 gap-2 sm:gap-3 bg-white/10 rounded-2xl p-3 border border-white/15 text-center">
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-sky-200">Points</div>
-                  <div class="text-xl sm:text-2xl font-black text-ugsel-gold">${myStanding.pts}</div>
+                  <div class="text-[10px] uppercase text-blue-200 font-bold">Rang</div>
+                  <div class="text-lg sm:text-xl font-black text-ugsel-gold">${rankIdx + 1}e</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-sky-200">Joués</div>
-                  <div class="text-xl sm:text-2xl font-black">${myStanding.played}</div>
+                  <div class="text-[10px] uppercase text-blue-200 font-bold">Points</div>
+                  <div class="text-lg sm:text-xl font-black">${myStat.points}</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-sky-200">V / D</div>
-                  <div class="text-xl sm:text-2xl font-black">${myStanding.wins}-${myStanding.losses}</div>
+                  <div class="text-[10px] uppercase text-blue-200 font-bold">Bilan</div>
+                  <div class="text-sm sm:text-base font-extrabold mt-0.5">${myStat.wins}V - ${myStat.losses}D</div>
                 </div>
                 <div>
-                  <div class="text-[10px] font-bold uppercase text-sky-200">Diff</div>
-                  <div class="text-xl sm:text-2xl font-black">${myStanding.diff > 0 ? '+' + myStanding.diff : myStanding.diff}</div>
+                  <div class="text-[10px] uppercase text-blue-200 font-bold">Diff</div>
+                  <div class="text-sm sm:text-base font-extrabold mt-0.5">${myStat.diff > 0 ? `+${myStat.diff}` : myStat.diff}</div>
                 </div>
               </div>
             ` : ""}
           </div>
 
-          <!-- Grille principale : Calendrier de l'équipe (Gauche) + Classement de sa poule (Droite) -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <!-- Colonne Matchs de l'équipe -->
-            <div class="lg:col-span-7 space-y-6">
-              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                  <h3 class="font-black text-ugsel-navy text-base sm:text-lg">Calendrier & Résultats de ${escapeHtml(team.name)}</h3>
-                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-navy text-white text-xs font-bold">${teamMatches.length} match(s)</span>
-                </div>
-                <div class="p-4 space-y-3">
-                  ${teamMatches.length > 0
-                    ? teamMatches.map(m => renderMatchItem(m, false)).join("")
-                    : `<p class="text-sm text-slate-500 italic text-center py-6">Aucun match programmé pour le moment.</p>`}
-                </div>
-              </div>
-
-              <!-- Matchs à arbitrer par cette équipe -->
-              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <div class="px-5 py-3.5 bg-amber-50 border-b border-amber-200/80 flex items-center justify-between">
-                  <h3 class="font-black text-amber-950 text-base">Matchs à arbitrer par ${escapeHtml(team.name)}</h3>
-                  <span class="px-2.5 py-0.5 rounded-lg bg-ugsel-orange text-white text-xs font-bold">${refMatches.length} arbitrage(s)</span>
-                </div>
-                <div class="p-4 space-y-3">
-                  ${refMatches.length > 0
-                    ? refMatches.map(m => renderMatchItem(m, true)).join("")
-                    : `<p class="text-sm text-slate-500 italic text-center py-4">Aucun arbitrage attribué pour le moment.</p>`}
-                </div>
-              </div>
+          <!-- Matchs de l'équipe -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-3">
+            <h3 class="text-lg font-black text-ugsel-navy">Calendrier & Résultats de ${escapeHtml(team.name)}</h3>
+            <div class="space-y-2.5">
+              ${myPoolMatches.map(m => renderCompactMatchLine(m, `Poule ${letter}`)).join("")}
+              ${myKoMatches.map(m => renderCompactMatchLine(m, m.label)).join("")}
             </div>
+          </div>
 
-            <!-- Colonne Classement de sa poule -->
-            <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-              <div class="ugsel-gradient px-5 py-3.5 flex items-center justify-between">
-                <h3 class="text-white font-black text-base sm:text-lg">Classement Poule ${poolLetter}</h3>
-                <span class="text-[11px] font-bold text-sky-200">En direct</span>
-              </div>
-              <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
-                  <thead>
-                    <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-500">
-                      <th class="py-2 px-3 text-center w-10">Rg</th>
-                      <th class="py-2 px-3">Équipe</th>
-                      <th class="py-2 px-3 text-center">Pts</th>
-                      <th class="py-2 px-2 text-center">J</th>
-                      <th class="py-2 px-2 text-center">G</th>
-                      <th class="py-2 px-2 text-center">P</th>
-                      <th class="py-2 px-3 text-center">Diff</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${standingsRowsHtml}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          <!-- Arbitrages attribués -->
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-3">
+            <h3 class="text-lg font-black text-ugsel-navy flex items-center gap-2">
+              <span class="w-3 h-5 rounded-full bg-ugsel-orange"></span>
+              Matchs à arbitrer (${myRefMatches.length})
+            </h3>
+            ${myRefMatches.length
+              ? `<div class="space-y-2.5">${myRefMatches.map(m => renderCompactMatchLine(m, `Arbitrage • ${m.stageLabel}`)).join("")}</div>`
+              : `<p class="text-sm text-slate-500 italic">Aucun arbitrage attribué pour le moment.</p>`
+            }
           </div>
         </div>
       `;
     }
 
     /*************************************************************************
-     * 10. VUE PUBLIQUE 2 : CALENDRIER DES MATCHS & ARBITRAGES
+     * 10. VUE PUBLIQUE 2 : CALENDRIER & ARBITRAGE (UNE LIGNE SUR SMARTPHONE)
      *************************************************************************/
+    function setScheduleFilter(key, value) {
+      filters[key] = value;
+      renderApp();
+    }
+
     function renderPublicScheduleView() {
       const { numPools, venues } = state.config;
-      const resolvedKO = resolveKnockoutMatches();
 
-      const allMatches = [
+      const allItems = [
         ...state.poolMatches.map(m => ({
           ...m,
-          displayStage: `Poule ${getPoolLetter(m.poolIndex)}`,
-          filterPhase: "POULE"
+          kind: "POOL",
+          stageLabel: `Poule ${getPoolLetter(m.poolIndex)}`,
+          placeholderA: "",
+          placeholderB: ""
         })),
-        ...resolvedKO.map(m => ({
+        ...resolveKnockoutMatches().map(m => ({
           ...m,
-          phase: "FINALE",
-          displayStage: m.label,
-          filterPhase: "FINALE"
+          kind: "KO",
+          poolIndex: -1,
+          stageLabel: m.label
         }))
       ];
 
-      const filtered = allMatches.filter(m => {
-        if (filters.phase !== "ALL" && m.filterPhase !== filters.phase) return false;
-        if (filters.pool !== "ALL") {
-          if (m.filterPhase !== "POULE" || String(m.poolIndex) !== String(filters.pool)) return false;
-        }
+      const filtered = allItems.filter(m => {
+        if (filters.phase === "POOL" && m.kind !== "POOL") return false;
+        if (filters.phase === "KO" && m.kind !== "KO") return false;
+        if (filters.pool !== "ALL" && String(m.poolIndex) !== filters.pool) return false;
         if (filters.venue !== "ALL" && m.venue !== filters.venue) return false;
         if (filters.team !== "ALL") {
-          const matchTeam = m.teamAId === filters.team || m.teamBId === filters.team || m.refereeTeamId === filters.team;
-          if (!matchTeam) return false;
+          const tid = filters.team;
+          if (m.teamAId !== tid && m.teamBId !== tid && m.refereeTeamId !== tid) return false;
         }
         return true;
       });
 
-      const poolOptions = Array.from({ length: numPools }, (_, p) =>
-        `<option value="${p}" ${String(filters.pool) === String(p) ? "selected" : ""}>Poule ${getPoolLetter(p)}</option>`
+      const poolOpts = Array.from({ length: numPools }, (_, p) =>
+        `<option value="${p}" ${filters.pool === String(p) ? "selected" : ""}>Poule ${getPoolLetter(p)}</option>`
       ).join("");
 
-      const venueOptions = venues.map(v =>
+      const venueOpts = venues.map(v =>
         `<option value="${escapeHtml(v)}" ${filters.venue === v ? "selected" : ""}>${escapeHtml(v)}</option>`
       ).join("");
 
-      const teamOptions = state.teams.map(t =>
+      const teamOpts = state.teams.map(t =>
         `<option value="${t.id}" ${filters.team === t.id ? "selected" : ""}>${escapeHtml(t.name)}</option>`
       ).join("");
 
-      const cardsHtml = filtered.length === 0
-        ? `<div class="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 font-semibold">
-            Aucun match ne correspond aux filtres sélectionnés.
-          </div>`
-        : filtered.map(m => {
-            const played = isMatchPlayed(m);
-            const nameA = getTeamName(m.teamAId, m.placeholderA || "À déterminer");
-            const nameB = getTeamName(m.teamBId, m.placeholderB || "À déterminer");
-            const isPlaceholderA = !m.teamAId;
-            const isPlaceholderB = !m.teamBId;
+      const cardsHtml = filtered.map(m => {
+        const played = isMatchPlayed(m);
+        const sA = Number(m.scoreA) || 0;
+        const sB = Number(m.scoreB) || 0;
+        const winA = played && (m.forfeit === "B" || (m.forfeit === "NONE" && sA > sB));
+        const winB = played && (m.forfeit === "A" || (m.forfeit === "NONE" && sB > sA));
+        const refName = m.refereeTeamId ? getTeamName(m.refereeTeamId) : "À désigner";
 
-            let winA = false, winB = false;
-            if (played) {
-              if (m.forfeit === "A") winB = true;
-              else if (m.forfeit === "B") winA = true;
-              else if (Number(m.scoreA) > Number(m.scoreB)) winA = true;
-              else if (Number(m.scoreB) > Number(m.scoreA)) winB = true;
-            }
-
-            const scoreDisplay = played
-              ? `<div class="flex items-center gap-1 sm:gap-2 shrink-0">
-                  <span class="px-2 py-0.5 sm:px-3 sm:py-1 rounded-lg font-black text-xs sm:text-base ${winA ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">
-                    ${m.forfeit === "A" ? "FORF." : m.scoreA}
-                  </span>
-                  <span class="text-slate-400 font-bold text-xs sm:text-base">-</span>
-                  <span class="px-2 py-0.5 sm:px-3 sm:py-1 rounded-lg font-black text-xs sm:text-base ${winB ? 'bg-ugsel-orange text-white shadow-xs' : 'bg-slate-100 text-slate-700'}">
-                    ${m.forfeit === "B" ? "FORF." : m.scoreB}
-                  </span>
-                </div>`
-              : `<span class="px-2 py-1 sm:px-3 rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] sm:text-xs uppercase tracking-wider shrink-0">À venir</span>`;
-
-            const isFilteredRef = filters.team !== "ALL" && m.refereeTeamId === filters.team;
-
-            return `
-              <div class="bg-white rounded-2xl p-3.5 sm:p-5 shadow-sm border ${isFilteredRef ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'} hover:border-ugsel-azure/50 transition animate-fade-in">
-                <div class="flex flex-wrap items-center justify-between gap-1.5 pb-2.5 border-b border-slate-100">
-                  <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                    <span class="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-extrabold ${m.filterPhase === 'POULE' ? 'bg-ugsel-navy text-white' : 'gold-shimmer text-ugsel-navy'}">
-                      ${escapeHtml(m.displayStage)}
-                    </span>
-                    <span class="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-slate-700 bg-slate-100 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg">
-                      <svg class="w-3 h-3 sm:w-3.5 sm:h-3.5 text-ugsel-azure shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                      ${escapeHtml(formatMatchTime(m.time))}
-                    </span>
-                    ${getVenueBadge(m.venue)}
-                  </div>
-                  <div>
-                    ${getRefereeBadge(m.refereeTeamId)}
-                  </div>
-                </div>
-
-                <div class="pt-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:gap-3">
-                  <div class="flex justify-end min-w-0">
-                    ${m.teamAId
-                      ? `<button onclick="openTeamDetail('${m.teamAId}')" class="text-xs sm:text-base max-w-full hover:text-ugsel-azure transition ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                          ${getTeamBadgeInline(m.teamAId, nameA, true, "w-6 h-6 sm:w-7 sm:h-7 text-[10px] sm:text-[11px]")}
-                        </button>`
-                      : `<span class="text-xs sm:text-base max-w-full ${isPlaceholderA ? 'italic text-slate-400 font-medium' : ''}">
-                          ${getTeamBadgeInline(null, nameA, true, "w-6 h-6 sm:w-7 sm:h-7 text-[10px] sm:text-[11px]")}
-                        </span>`}
-                  </div>
-                  <div class="flex justify-center shrink-0">
-                    ${scoreDisplay}
-                  </div>
-                  <div class="flex justify-start min-w-0">
-                    ${m.teamBId
-                      ? `<button onclick="openTeamDetail('${m.teamBId}')" class="text-xs sm:text-base max-w-full hover:text-ugsel-azure transition ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
-                          ${getTeamBadgeInline(m.teamBId, nameB, false, "w-6 h-6 sm:w-7 sm:h-7 text-[10px] sm:text-[11px]")}
-                        </button>`
-                      : `<span class="text-xs sm:text-base max-w-full ${isPlaceholderB ? 'italic text-slate-400 font-medium' : ''}">
-                          ${getTeamBadgeInline(null, nameB, false, "w-6 h-6 sm:w-7 sm:h-7 text-[10px] sm:text-[11px]")}
-                        </span>`}
-                  </div>
-                </div>
+        return `
+          <div class="bg-white rounded-2xl p-3 sm:p-4 shadow-2xs border border-slate-200 hover:border-ugsel-azure/50 transition space-y-2.5">
+            <!-- Ligne supérieure : Phase, Horaire, Salle -->
+            <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-md font-extrabold ${m.kind === 'KO' ? 'bg-ugsel-orange text-white' : 'bg-ugsel-navy text-white'}">
+                  ${escapeHtml(m.stageLabel)}
+                </span>
+                <span class="font-bold text-slate-700">${escapeHtml(formatMatchTime(m.time))}</span>
               </div>
-            `;
-          }).join("");
-
-      return `
-        <div class="space-y-6">
-          <!-- Filters Bar -->
-          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 class="text-xl font-black text-ugsel-navy">Calendrier Général & Planning d'Arbitrage</h2>
-                <p class="text-xs text-slate-500">Filtrez par salle, poule ou équipe (affiche également les matchs arbitrés par l'équipe).</p>
-              </div>
-              <button onclick="filters={pool:'ALL',venue:'ALL',team:'ALL',phase:'ALL'}; renderApp();"
-                class="text-xs font-bold text-ugsel-azure hover:underline self-start sm:self-auto">
-                Réinitialiser les filtres
-              </button>
+              ${getVenueBadge(m.venue)}
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div>
-                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Phase</label>
-                <select onchange="filters.phase=this.value; if(this.value==='FINALE') filters.pool='ALL'; renderApp();"
-                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
-                  <option value="ALL" ${filters.phase === "ALL" ? "selected" : ""}>Toutes les phases</option>
-                  <option value="POULE" ${filters.phase === "POULE" ? "selected" : ""}>Phase de Poules</option>
-                  <option value="FINALE" ${filters.phase === "FINALE" ? "selected" : ""}>Phases Finales & Classement</option>
-                </select>
+            <!-- Ligne centrale : Équipe A — Score — Équipe B sur UNE seule ligne mobile -->
+            <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3 pt-0.5">
+              <div class="text-right text-xs sm:text-sm ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                ${m.teamAId
+                  ? `<button onclick="openTeamDetail('${m.teamAId}')" class="w-full text-right hover:text-ugsel-azure transition">${getTeamBadgeInline(m.teamAId, m.placeholderA, true, "w-6 h-6 sm:w-7 sm:h-7 text-[10px]")}</button>`
+                  : getTeamBadgeInline(null, m.placeholderA, true, "w-6 h-6 sm:w-7 sm:h-7 text-[10px]")
+                }
               </div>
-              <div>
-                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Poule</label>
-                <select onchange="filters.pool=this.value; if(this.value!=='ALL') filters.phase='POULE'; renderApp();"
-                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
-                  <option value="ALL" ${filters.pool === "ALL" ? "selected" : ""}>Toutes les poules</option>
-                  ${poolOptions}
-                </select>
+
+              <div class="px-2.5 sm:px-3.5 py-1 rounded-xl font-black text-xs sm:text-sm shrink-0 text-center ${
+                played ? "bg-ugsel-navy text-white shadow-2xs" : "bg-slate-100 text-slate-500 border border-slate-200"
+              }">
+                ${played
+                  ? `${m.forfeit === "A" ? "FORF." : m.scoreA} - ${m.forfeit === "B" ? "FORF." : m.scoreB}`
+                  : "À VENIR"
+                }
               </div>
-              <div>
-                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Salle</label>
-                <select onchange="filters.venue=this.value; renderApp();"
-                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
-                  <option value="ALL" ${filters.venue === "ALL" ? "selected" : ""}>Toutes les salles</option>
-                  ${venueOptions}
-                </select>
+
+              <div class="text-left text-xs sm:text-sm ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                ${m.teamBId
+                  ? `<button onclick="openTeamDetail('${m.teamBId}')" class="w-full text-left hover:text-ugsel-azure transition">${getTeamBadgeInline(m.teamBId, m.placeholderB, false, "w-6 h-6 sm:w-7 sm:h-7 text-[10px]")}</button>`
+                  : getTeamBadgeInline(null, m.placeholderB, false, "w-6 h-6 sm:w-7 sm:h-7 text-[10px]")
+                }
               </div>
-              <div>
-                <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Équipe (Matchs + Arbitrage)</label>
-                <select onchange="filters.team=this.value; renderApp();"
-                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-sm font-semibold text-slate-800 focus:border-ugsel-azure outline-none">
-                  <option value="ALL" ${filters.team === "ALL" ? "selected" : ""}>Toutes les équipes</option>
-                  ${teamOptions}
-                </select>
-              </div>
+            </div>
+
+            <!-- Ligne inférieure : Équipe Arbitre -->
+            <div class="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-amber-900">
+              <span class="inline-flex items-center gap-1.5 font-bold bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-lg">
+                <svg class="w-3.5 h-3.5 text-ugsel-orange shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/>
+                </svg>
+                Arbitrage : <strong class="font-extrabold">${escapeHtml(refName)}</strong>
+              </span>
             </div>
           </div>
+        `;
+      }).join("");
 
-          <!-- Matches List -->
+      return `
+        <div class="space-y-5 animate-fade-in">
+          <!-- Filtres rapides -->
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <select onchange="setScheduleFilter('phase', this.value)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-ugsel-navy bg-slate-50">
+              <option value="ALL" ${filters.phase === "ALL" ? "selected" : ""}>Toutes les phases</option>
+              <option value="POOL" ${filters.phase === "POOL" ? "selected" : ""}>Phase de Poules (Jour 1)</option>
+              <option value="KO" ${filters.phase === "KO" ? "selected" : ""}>Phases Finales (Jour 2)</option>
+            </select>
+            <select onchange="setScheduleFilter('pool', this.value)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-ugsel-navy bg-slate-50">
+              <option value="ALL" ${filters.pool === "ALL" ? "selected" : ""}>Toutes les poules</option>
+              ${poolOpts}
+            </select>
+            <select onchange="setScheduleFilter('venue', this.value)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-ugsel-navy bg-slate-50">
+              <option value="ALL" ${filters.venue === "ALL" ? "selected" : ""}>Toutes les salles</option>
+              ${venueOpts}
+            </select>
+            <select onchange="setScheduleFilter('team', this.value)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-ugsel-navy bg-slate-50">
+              <option value="ALL" ${filters.team === "ALL" ? "selected" : ""}>Toutes les équipes</option>
+              ${teamOpts}
+            </select>
+          </div>
+
+          <!-- Liste des matchs -->
           <div class="space-y-3">
-            ${cardsHtml}
+            ${cardsHtml || `<div class="bg-white rounded-2xl p-8 text-center text-sm text-slate-500 border border-slate-200">Aucun match ne correspond aux filtres sélectionnés.</div>`}
           </div>
         </div>
       `;
     }
 
     /*************************************************************************
-     * 11. VUE PUBLIQUE 3 : ARBRE DE TOURNOI VISUEL & CLASSEMENT FINAL (1 à 10)
+     * 11. VUE PUBLIQUE 3 : TABLEAUX PHASES FINALES (STYLE TOURNIFY) & CLASSEMENT FINAL
      *************************************************************************/
+    function setKoRound(bracketKey, roundKey) {
+      koActiveRound[bracketKey] = roundKey;
+      renderApp();
+    }
+
     function renderPublicKnockoutView() {
       const resolved = resolveKnockoutMatches();
-      const { ranking, placedIds } = computeFinalTournamentRanking();
+      const { ranking } = computeFinalTournamentRanking();
       const totalTeams = state.config.numTeams;
 
-      const renderBracketCard = (rm, highlight = false) => {
+      // Carte de match épurée style Tournify :
+      // En-tête : Titre match | Icône sifflet + Arbitre | Salle
+      // Corps : 2 lignes superposées (Logo + Équipe) à gauche, Horaire ou Score à droite
+      const renderTournifyMatchCard = (rm, isGrandFinal = false) => {
         if (!rm) return "";
         const played = isMatchPlayed(rm);
         const nameA = getTeamName(rm.teamAId, rm.placeholderA);
         const nameB = getTeamName(rm.teamBId, rm.placeholderB);
         const winA = played && rm.winnerId === rm.teamAId;
         const winB = played && rm.winnerId === rm.teamBId;
+        const refName = rm.refereeTeamId ? getTeamName(rm.refereeTeamId) : "À désigner";
+        const timeStr = formatMatchTime(rm.time);
+        const shortTime = timeStr.includes("-") ? timeStr.split("-").pop().trim() : timeStr;
+        const dayPrefix = timeStr.includes("-") ? timeStr.split("-")[0].trim() : "";
 
         return `
-          <div class="rounded-2xl border ${highlight ? 'border-ugsel-gold bg-white shadow-lg ring-2 ring-ugsel-gold/40' : 'border-slate-200/90 bg-white shadow-sm'} overflow-hidden">
-            <div class="px-3.5 py-2 ${highlight ? 'gold-shimmer text-ugsel-navy' : 'bg-ugsel-navy text-white'} flex items-center justify-between gap-2 text-[11px] font-extrabold">
-              <span class="truncate">${escapeHtml(rm.label)}</span>
-              <span class="shrink-0 opacity-90">🕒 ${escapeHtml(formatMatchTime(rm.time))}</span>
+          <div class="bg-white rounded-2xl border ${isGrandFinal ? 'border-ugsel-gold ring-2 ring-ugsel-gold/40 shadow-md' : 'border-slate-200/90 shadow-xs'} overflow-hidden transition hover:border-ugsel-azure/60">
+            <!-- Barre supérieure : Match | Arbitre (sifflet) | Salle -->
+            <div class="px-3.5 py-2 ${isGrandFinal ? 'bg-amber-50/90 border-b border-amber-200/80' : 'bg-slate-100/90 border-b border-slate-200/70'} flex items-center justify-between gap-2 text-[11px] font-bold text-slate-600">
+              <span class="font-extrabold text-ugsel-navy truncate">${escapeHtml(rm.label)}</span>
+              <span class="inline-flex items-center gap-1 text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-md truncate max-w-[42%]" title="Équipe chargée de l'arbitrage : ${escapeHtml(refName)}">
+                <svg class="w-3.5 h-3.5 text-ugsel-orange shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/>
+                </svg>
+                <span class="truncate">${escapeHtml(refName)}</span>
+              </span>
+              <span class="font-bold text-ugsel-azure truncate shrink-0">${escapeHtml(rm.venue || "")}</span>
             </div>
-            <div class="p-3 space-y-2">
-              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl ${winA ? 'bg-emerald-50 border border-emerald-200 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
-                <div class="min-w-0 flex-1 text-xs sm:text-sm ${!rm.teamAId ? 'italic text-slate-400 font-medium' : ''}">
-                  ${getTeamBadgeInline(rm.teamAId, nameA, false, "w-7 h-7 text-[11px]")}
+
+            <!-- Corps de la carte : Équipes superposées à gauche + Horaire / Score à droite -->
+            <div class="p-3.5 flex items-center justify-between gap-3">
+              <div class="flex-1 min-w-0 space-y-2.5">
+                <!-- Équipe 1 -->
+                <div class="flex items-center gap-2.5 min-w-0">
+                  ${getTeamAvatarHtml(rm.teamAId, "w-7 h-7 text-[11px]")}
+                  ${rm.teamAId
+                    ? `<button onclick="openTeamDetail('${rm.teamAId}')" class="text-left text-sm leading-snug line-clamp-2 break-words hover:text-ugsel-azure transition ${winA ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                        ${escapeHtml(nameA)}
+                      </button>`
+                    : `<span class="text-sm leading-snug line-clamp-2 italic text-slate-400 font-medium">${escapeHtml(nameA)}</span>`
+                  }
                 </div>
-                <span class="px-2 py-0.5 rounded-md text-xs font-black ${winA ? 'bg-ugsel-orange text-white' : 'bg-white border border-slate-200 text-slate-700'}">
-                  ${played ? (rm.forfeit === "A" ? "F" : rm.scoreA) : "-"}
-                </span>
+
+                <!-- Équipe 2 -->
+                <div class="flex items-center gap-2.5 min-w-0">
+                  ${getTeamAvatarHtml(rm.teamBId, "w-7 h-7 text-[11px]")}
+                  ${rm.teamBId
+                    ? `<button onclick="openTeamDetail('${rm.teamBId}')" class="text-left text-sm leading-snug line-clamp-2 break-words hover:text-ugsel-azure transition ${winB ? 'font-black text-ugsel-navy' : 'font-semibold text-slate-700'}">
+                        ${escapeHtml(nameB)}
+                      </button>`
+                    : `<span class="text-sm leading-snug line-clamp-2 italic text-slate-400 font-medium">${escapeHtml(nameB)}</span>`
+                  }
+                </div>
               </div>
 
-              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl ${winB ? 'bg-emerald-50 border border-emerald-200 font-black text-ugsel-navy' : 'bg-slate-50 text-slate-700 font-semibold'}">
-                <div class="min-w-0 flex-1 text-xs sm:text-sm ${!rm.teamBId ? 'italic text-slate-400 font-medium' : ''}">
-                  ${getTeamBadgeInline(rm.teamBId, nameB, false, "w-7 h-7 text-[11px]")}
-                </div>
-                <span class="px-2 py-0.5 rounded-md text-xs font-black ${winB ? 'bg-ugsel-orange text-white' : 'bg-white border border-slate-200 text-slate-700'}">
-                  ${played ? (rm.forfeit === "B" ? "F" : rm.scoreB) : "-"}
-                </span>
-              </div>
-
-              <div class="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                ${getVenueBadge(rm.venue)}
-                ${getRefereeBadge(rm.refereeTeamId)}
+              <!-- Colonne droite : Horaire (si à venir) ou Scores superposés (si joué) -->
+              <div class="shrink-0 pl-2 border-l border-slate-100 flex flex-col items-end justify-center min-w-[68px]">
+                ${played
+                  ? `<div class="space-y-2 text-right">
+                      <div class="px-2.5 py-0.5 rounded-lg font-black text-sm ${winA ? 'bg-ugsel-orange text-white shadow-2xs' : 'bg-slate-100 text-slate-600'}">
+                        ${rm.forfeit === "A" ? "FORF." : rm.scoreA}
+                      </div>
+                      <div class="px-2.5 py-0.5 rounded-lg font-black text-sm ${winB ? 'bg-ugsel-orange text-white shadow-2xs' : 'bg-slate-100 text-slate-600'}">
+                        ${rm.forfeit === "B" ? "FORF." : rm.scoreB}
+                      </div>
+                    </div>`
+                  : `<div class="text-right">
+                      <div class="text-base sm:text-lg font-black text-ugsel-navy tracking-tight">${escapeHtml(shortTime)}</div>
+                      ${dayPrefix ? `<div class="text-[10px] font-bold text-slate-400 uppercase">${escapeHtml(dayPrefix)}</div>` : ""}
+                    </div>`
+                }
               </div>
             </div>
           </div>
         `;
       };
 
-      const renderVisualTreeSection = (title, subtitle, sf1, sf2, finalMatch, thirdMatch, isMainTitleBracket = true) => {
-        const championId = finalMatch?.winnerId || null;
+      // Bloc Bracket complet avec onglets d'étapes + aperçu de la colonne suivante sur mobile (style Tournify)
+      const renderTournifyBracketBlock = (bracketKey, title, badgeText, sfMatches, finalMatches, isMainBracket = true) => {
+        const activeTab = koActiveRound[bracketKey] || "SF";
+        const championId = finalMatches[0]?.winnerId || null;
+
+        const tabBtnClass = (key) => activeTab === key
+          ? "flex-1 py-2.5 px-3 text-xs sm:text-sm font-black text-ugsel-azure border-b-2 border-ugsel-azure bg-sky-50/40 transition"
+          : "flex-1 py-2.5 px-3 text-xs sm:text-sm font-bold text-slate-500 hover:text-ugsel-navy border-b-2 border-transparent transition";
+
+        // Colonne active et aperçu de la colonne suivante sur mobile
+        const primaryList = activeTab === "SF" ? sfMatches : finalMatches;
+        const nextPreviewList = activeTab === "SF" ? finalMatches : [];
+
         return `
-          <div class="rounded-3xl overflow-hidden shadow-xl border ${isMainTitleBracket ? 'border-ugsel-gold/60' : 'border-slate-300'}">
-            <div class="ugsel-gradient px-6 py-5 text-white relative overflow-hidden">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
-                <div>
-                  <span class="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${isMainTitleBracket ? 'bg-ugsel-gold text-ugsel-navy' : 'bg-ugsel-azure text-white'}">
-                    ${escapeHtml(subtitle)}
-                  </span>
-                  <h3 class="text-xl sm:text-2xl font-black tracking-tight mt-1">${escapeHtml(title)}</h3>
-                </div>
-                <div class="text-xs text-sky-200 font-semibold">
-                  ${escapeHtml(formatMatchTime("Jour 2"))} • Demi-finales croisées & Finales
-                </div>
+          <div class="bg-white rounded-3xl shadow-sm border ${isMainBracket ? 'border-slate-200' : 'border-slate-200'} overflow-hidden">
+            <!-- En-tête du Bracket -->
+            <div class="px-4 sm:px-6 py-3.5 ${isMainBracket ? 'ugsel-gradient text-white' : 'bg-slate-100 text-ugsel-navy border-b border-slate-200'} flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <h3 class="font-black text-base sm:text-lg truncate">${escapeHtml(title)}</h3>
               </div>
+              <span class="px-2.5 py-0.5 rounded-lg text-[10px] sm:text-xs font-extrabold uppercase shrink-0 ${isMainBracket ? 'bg-ugsel-gold text-ugsel-navy' : 'bg-ugsel-navy text-white'}">
+                ${escapeHtml(badgeText)}
+              </span>
             </div>
 
-            <div class="bg-gradient-to-b from-slate-900 via-[#0A2264] to-slate-900 p-5 sm:p-8">
-              <div class="grid grid-cols-1 lg:grid-cols-11 gap-6 items-center">
-                <div class="lg:col-span-4 space-y-3">
-                  <div class="text-center text-[11px] font-extrabold uppercase tracking-widest text-sky-300">Demi-Finale 1</div>
-                  ${renderBracketCard(sf1, false)}
+            <!-- Onglets des tours (Demi-finales | Finales) -->
+            <div class="flex border-b border-slate-200 bg-white">
+              <button onclick="setKoRound('${bracketKey}', 'SF')" class="${tabBtnClass('SF')}">
+                Demi-finales
+              </button>
+              <button onclick="setKoRound('${bracketKey}', 'FIN')" class="${tabBtnClass('FIN')}">
+                ${isMainBracket ? 'Finale & Petite Finale' : 'Matchs de classement (5e-8e)'}
+              </button>
+            </div>
+
+            <!-- Contenu des matchs : Vue Mobile avec aperçu latéral + Vue Desktop 2 colonnes -->
+            <div class="p-3.5 sm:p-5 bg-slate-50/70">
+              <!-- Affichage Mobile (< lg) : colonne active + aperçu du tour suivant à droite -->
+              <div class="lg:hidden flex items-stretch gap-3 overflow-x-auto pb-1">
+                <div class="${nextPreviewList.length > 0 ? 'w-[84%] shrink-0' : 'w-full'} space-y-3">
+                  ${primaryList.map(m => renderTournifyMatchCard(m, isMainBracket && m.id === "ko_p1")).join("")}
                 </div>
 
-                <div class="lg:col-span-3 flex flex-col items-center justify-center space-y-4">
-                  <div class="flex flex-col items-center text-center">
-                    <div class="w-16 h-16 rounded-2xl ${isMainTitleBracket ? 'gold-shimmer text-ugsel-navy' : 'bg-sky-500/20 text-sky-200 border border-sky-400/40'} flex items-center justify-center shadow-lg mb-2">
-                      ${isMainTitleBracket
-                        ? `<svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>`
-                        : `<span class="font-black text-lg">5-8</span>`
-                      }
-                    </div>
-                    ${championId ? `
-                      <div class="px-3 py-1.5 rounded-xl bg-white/15 backdrop-blur-xs border border-white/25 text-white flex items-center gap-2">
-                        ${getTeamAvatarHtml(championId, "w-6 h-6 text-[10px]")}
-                        <span class="text-xs font-black text-ugsel-gold">${escapeHtml(getTeamName(championId))}</span>
+                ${nextPreviewList.length > 0 ? `
+                  <div onclick="setKoRound('${bracketKey}', 'FIN')" title="Appuyez pour afficher les finales"
+                    class="w-[34%] shrink-0 cursor-pointer opacity-75 hover:opacity-100 transition flex flex-col justify-around space-y-3 select-none">
+                    ${nextPreviewList.map(m => `
+                      <div class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-2xs space-y-2">
+                        <div class="text-[10px] font-extrabold text-ugsel-navy truncate border-b border-slate-100 pb-1">
+                          ${escapeHtml(m.label)}
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                          ${getTeamAvatarHtml(m.teamAId, "w-6 h-6 text-[9px]")}
+                          <span class="text-[10px] font-bold text-slate-500 truncate">${escapeHtml(getTeamName(m.teamAId, m.placeholderA))}</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                          ${getTeamAvatarHtml(m.teamBId, "w-6 h-6 text-[9px]")}
+                          <span class="text-[10px] font-bold text-slate-500 truncate">${escapeHtml(getTeamName(m.teamBId, m.placeholderB))}</span>
+                        </div>
                       </div>
-                    ` : `<span class="text-[11px] font-bold uppercase tracking-wider text-sky-200/80">${isMainTitleBracket ? 'Titre National UGSEL 2027' : 'Places 5 à 8'}</span>`}
+                    `).join("")}
                   </div>
+                ` : ""}
+              </div>
 
-                  <div class="w-full space-y-4">
-                    ${renderBracketCard(finalMatch, isMainTitleBracket)}
-                    ${renderBracketCard(thirdMatch, false)}
-                  </div>
+              <!-- Affichage Desktop (>= lg) : 2 colonnes côte à côte (1/2 finales à gauche, Finales à droite) -->
+              <div class="hidden lg:grid lg:grid-cols-2 gap-6 items-center">
+                <div class="space-y-3">
+                  <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">1. Demi-finales croisées</div>
+                  ${sfMatches.map(m => renderTournifyMatchCard(m, false)).join("")}
                 </div>
-
-                <div class="lg:col-span-4 space-y-3">
-                  <div class="text-center text-[11px] font-extrabold uppercase tracking-widest text-sky-300">Demi-Finale 2</div>
-                  ${renderBracketCard(sf2, false)}
+                <div class="space-y-3">
+                  <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">2. Finales & Attribution des places</div>
+                  ${finalMatches.map(m => renderTournifyMatchCard(m, isMainBracket && m.id === "ko_p1")).join("")}
                 </div>
               </div>
+
+              ${championId ? `
+                <div class="mt-4 p-3 rounded-2xl ${isMainBracket ? 'gold-shimmer text-ugsel-navy' : 'bg-ugsel-navy text-white'} flex items-center justify-center gap-2.5 shadow-sm">
+                  <span class="text-lg">🏆</span>
+                  <span class="text-xs sm:text-sm font-black">
+                    ${isMainBracket ? 'Champion de France UGSEL 2027 :' : '5e place du tournoi :'} ${escapeHtml(getTeamName(championId))}
+                  </span>
+                </div>
+              ` : ""}
             </div>
           </div>
         `;
@@ -2375,40 +2105,52 @@
       }
 
       return `
-        <div class="space-y-8 animate-fade-in">
+        <div class="space-y-6 animate-fade-in">
+          <!-- Bracket 1 : Places 1 à 4 -->
           ${(sf1 && sf2 && fin)
-            ? renderVisualTreeSection(
-                "Tableau Final — Titre National UGSEL 2027",
-                "Places 1 à 4 (2 premiers de chaque poule)",
-                sf1, sf2, fin, p3, true
+            ? renderTournifyBracketBlock(
+                "top",
+                "Tableau Principal — Places 1 à 4",
+                "Titre National",
+                [sf1, sf2].filter(Boolean),
+                [fin, p3].filter(Boolean),
+                true
               )
             : ""}
 
+          <!-- Bracket 2 : Places 5 à 8 -->
           ${(bSf1 && bSf2 && p5)
-            ? renderVisualTreeSection(
+            ? renderTournifyBracketBlock(
+                "bottom",
                 "Tableau de Classement — Places 5 à 8",
-                "3e et 4e de chaque poule",
-                bSf1, bSf2, p5, p7, false
+                "3e & 4e de poules",
+                [bSf1, bSf2].filter(Boolean),
+                [p5, p7].filter(Boolean),
+                false
               )
             : ""}
 
+          <!-- Bracket 3 : Places 9 et 10 -->
           ${p9 ? `
-            <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-md border border-slate-200 max-w-2xl mx-auto space-y-3">
-              <div class="flex items-center justify-between">
-                <span class="px-3 py-1 rounded-lg bg-slate-800 text-white text-xs font-black uppercase tracking-wider">Match de Classement Final</span>
-                <span class="text-xs font-bold text-slate-500">5e Poule A vs 5e Poule B</span>
+            <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+              <div class="px-4 sm:px-6 py-3.5 bg-slate-100 text-ugsel-navy border-b border-slate-200 flex items-center justify-between gap-2">
+                <h3 class="font-black text-base sm:text-lg">Match de Classement — Places 9 et 10</h3>
+                <span class="px-2.5 py-0.5 rounded-lg bg-slate-700 text-white text-[10px] sm:text-xs font-extrabold uppercase">5e de poules</span>
               </div>
-              ${renderBracketCard(p9, false)}
+              <div class="p-3.5 sm:p-5 bg-slate-50/70">
+                ${renderTournifyMatchCard(p9, false)}
+              </div>
             </div>
           ` : ""}
 
           ${otherMatches.length > 0 ? `
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              ${otherMatches.map(m => renderBracketCard(m, false)).join("")}
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${otherMatches.map(m => renderTournifyMatchCard(m, false)).join("")}
             </div>
           ` : ""}
 
-          <div class="bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden max-w-2xl mx-auto">
+          <!-- Classement Général Final (1 à 10) -->
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden max-w-2xl mx-auto">
             <div class="gold-shimmer px-5 py-4 text-ugsel-navy">
               <h3 class="font-black text-lg leading-tight">Classement Final Officiel</h3>
               <p class="text-xs font-bold opacity-80">Toutes les équipes classées (1 à ${totalTeams})</p>
